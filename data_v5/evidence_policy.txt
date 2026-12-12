@@ -1,0 +1,5 @@
+Evidence coverage and entity matching
+
+An answer to a question about a named research publication must be supported by a source identifying that publication rather than a similarly named local implementation. A general concept question needs evidence explaining the concept, not simply an example of one project's usage. A multi-part question requires support for each requested detail; unsupported parts must be explicitly marked unavailable.
+
+Relevance is evaluated per passage as a binary decision. Collective evidence sufficiency is a separate decision: several relevant passages can still leave a question incomplete. Contradictory passages should be attributed and qualified rather than silently resolved using model memory. A matching keyword is not by itself evidence of relevance.

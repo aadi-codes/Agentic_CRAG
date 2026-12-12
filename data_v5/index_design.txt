@@ -1,0 +1,5 @@
+Local indexing and passage design
+
+Store source filename, page where applicable, and a stable passage identifier with every text chunk. Preserve technical names, units and the scope of configuration values. A passage should be understandable without depending on an unrelated heading or a preceding fragment. Use consistent terminology and document version labels when requirements change.
+
+Near-duplicate chunks can consume a small retrieval budget without contributing additional evidence. For multi-part questions, diverse passages from the same source may be more useful than repeated paraphrases of a single fact. Deduplication should preserve distinctions between different dates, versions, and entities rather than merging contradictory statements.

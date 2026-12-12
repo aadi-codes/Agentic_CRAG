@@ -1,0 +1,5 @@
+Hybrid retrieval and candidate selection
+
+Dense retrieval uses embedding similarity to locate passages that express related meanings. Lexical retrieval uses exact or overlapping terms to preserve identifiers, numbers and unusual technical names. The candidate lists can be combined by reciprocal rank fusion and ranked again using a local cross-encoder that scores each query-passage pair. Reranking changes candidate order, not whether a claim is actually supported.
+
+A retrieval candidate pool is distinct from the passages finally passed into the relevance grader. The V5 design ranks a bounded pool locally and passes only the three highest-ranked new candidates per retrieval attempt. Previously accepted partial evidence can be retained during the bounded correction process to avoid losing facts already found.

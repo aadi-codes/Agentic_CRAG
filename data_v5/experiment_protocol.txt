@@ -1,0 +1,5 @@
+Experiment reproducibility protocol
+
+For a paired comparison, run both systems on the same questions, corpus snapshot, generation model and judging rules. Record answer text, retrieved passages, routing choices, elapsed pipeline time, and execution failures. Distinguish an unsuccessful answer from a failed API call. Report the denominator of every metric and preserve the full run before changing an experimental condition.
+
+When a model, index or corpus changes, start a new experiment and record the change in metadata. A benchmark that informed the design is a development set rather than an independent test set. Additional unseen questions and human review are needed to estimate generalization. Judge verdicts can be inconsistent and must be audited for evidence support.

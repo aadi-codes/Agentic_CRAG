@@ -1,0 +1,11 @@
+Hybrid inference and local storage topology — configuration record
+
+The original hybrid inference setup uses sentence-transformers/all-MiniLM-L6-v2 for local embeddings, a 500-character chunk size with a 50-character overlap, and the Groq endpoint openai/gpt-oss-20b for cloud generation at temperature 0.1. The ChromaDB vector index stores the embedded chunks. Local retrieval selects top-k=3 candidates per attempt. These settings describe the original system and the retained V5 configuration.
+
+Dense embeddings from all-MiniLM-L6-v2 have 384 dimensions and the project computes them locally on CPU. In the original Windows configuration, Hugging Face neural model weights were cached at D:\huggingface_cache. A portable cache or the HF_HOME environment variable may override the original cache location on other machines.
+
+The text splitter counts characters, not tokens: chunk_size=500 characters and chunk_overlap=50 characters. Overlap retains part of the preceding text so evidence near a boundary can remain interpretable. In V5, each local retrieval attempt returns up to three selected chunks; a broader local candidate pool may be ranked before selection.
+
+The V5 relevance grader runs on a local instruction-tuned model rather than the Groq generation endpoint. Cloud inference still performs bounded query rewriting, answer synthesis and verification. Local keyword and dense retrieval are combined and reranked before the top three chunks reach the grader. These changes require fresh measurements; the configuration is not a latency guarantee.
+
+Historical configuration (V4): the original topology record states that graph routing, relevance grading, and grounded synthesis ran on Groq inference using openai/gpt-oss-20b. V5 changes relevance grading to local inference. The historical configuration and current implementation must not be conflated.

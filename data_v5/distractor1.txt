@@ -1,0 +1,7 @@
+Kubernetes MLOps Container Pipeline Guidelines:
+
+Production microservice deployments on Kubernetes clusters require automated readiness probes, horizontal pod autoscaling, and Prometheus latency exporters.
+
+Each worker node maintains a local container image cache to minimize cold-start delays during rolling updates.
+
+Traffic routing across ingress controllers uses round-robin load balancing with a 500ms timeout threshold and automatic circuit breaking when downstream API error rates exceed 2 percent.

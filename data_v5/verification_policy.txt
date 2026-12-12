@@ -1,0 +1,5 @@
+Answer verification and source attribution
+
+A grounded answer links each material assertion to the supplied supporting evidence. When a source makes a policy assertion, estimated performance claim or unverified experimental claim, describe it as a claim of that source. Citation labels identify the retrieved evidence; a citation alone does not prove that a source is correct or authoritative.
+
+The verifier considers factual support, coverage of supported requested details, relevance to the original question, and the appropriateness of the cited source. Unsupported portions must not be filled using guesses. A valid partial answer can explain what is known and what remains unavailable. An incomplete answer may still fail a full-answer benchmark.

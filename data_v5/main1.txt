@@ -1,0 +1,9 @@
+Agentic Corrective RAG — architecture and control flow
+
+The project's corrective retrieval-augmented generation (CRAG) implementation uses a six-node state machine orchestrated by LangGraph. The nodes retrieve local passages, grade evidence, rewrite the query, perform external web search, generate a draft, and verify the draft. Unlike a linear retrieval-then-generation baseline, the corrective graph can revisit retrieval when its evidence is insufficient.
+
+Inbound context filtering is performed by the per-chunk relevance grader (grade_documents_node). The grader judges each retrieved chunk as relevant or irrelevant to the original question. A chunk that supports only one part of a multi-part question can still be relevant. Irrelevant material is removed before answer synthesis; relevance alone does not prove that enough evidence has been collected.
+
+The rewrite_query_node is responsible for reformulating an unsuccessful search query. MAX_RETRIES=1 limits local query rewriting to one attempt. A rewrite should preserve named entities, numerical constraints and the original meaning. The router may use public web search when the remaining evidence is insufficient for a public information request.
+
+The outbound hallucination checker (check_hallucination_node) audits every generated draft against its supporting evidence and the user's original question. It checks whether the answer is grounded, relevant and complete relative to the available evidence. An unsupported draft may be regenerated once; persistent unsupported claims cause the draft to be withheld.

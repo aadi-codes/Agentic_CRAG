@@ -1,0 +1,9 @@
+Enterprise data governance and token compression — policy and measurement notes
+
+The original project describes a policy of keeping the full raw enterprise repository in local ChromaDB storage rather than uploading it in bulk. The stated original policy sends only chunks passing binary relevance verification to the cloud synthesis endpoint. This is a design intention described in the corpus, not an independently verified provider retention guarantee. Earlier versions also transmitted candidate chunks for cloud relevance grading.
+
+The original governance document reports that inbound per-chunk pruning reduces prompt token overhead by 38% to 45% on noisy corpora. This range is a historical corpus claim, not a measured result of the current benchmark. The number of removed candidate chunks must not be presented as an equivalent percentage of tokens saved or as measured retrieval precision.
+
+When neither local retrieval nor permitted public DuckDuckGo web search produces verified evidence for a requested fact, the system refuses to invent an answer. If only some parts of a question are supported, a bounded search may be followed by a verified partial answer identifying the missing information. Network or model failures are execution errors, not proof that a requested fact is nonexistent.
+
+Local grading reduces the need to transmit rejected candidate passages to a cloud grader. However, a cloud generator and verifier still receive selected evidence, and the linear baseline transmits its retrieved context. Deployment with confidential data requires a separate authorization and redaction policy.

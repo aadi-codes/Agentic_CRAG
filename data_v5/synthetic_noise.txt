@@ -1,0 +1,7 @@
+Synthetic business operations dataset — no real personal records
+
+A fictional warehouse tracks industrial bearings, packaging supplies and lubricant containers. Its inventory process uses reorder points and shipment lead times. A scheduling service assigns delivery routes to vehicles according to capacity, location and estimated travel time. Weekly quality checks review batch labels and damaged cartons.
+
+A fictional retail analytics team forecasts demand from seasonal sales patterns. Analysts monitor stockouts, product returns and supplier lead times. A customer support dashboard groups tickets by issue type and resolution status. These examples are fabricated to provide domain distractors for retrieval testing.
+
+A fictional image classification team uses labeled inspection photographs to detect surface scratches. The deployment reports model confidence and sends uncertain images for human review. The training split is kept separate from the validation split. This workflow concerns image inspection, not the corrective retrieval system.
