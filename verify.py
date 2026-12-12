@@ -20,9 +20,11 @@ def main():
     get_local_grader()
     question = 'Why should stable passage identifiers be stored with text chunks?'
     docs = retrieve_hybrid(question)
-    assert 0 < len(docs) <= 3, 'Unexpected retrieval count'
+    assert 0 < len(docs) <= 16, 'Unexpected retrieval count'
     result = grade_documents_node({'question': question, 'documents': docs})
     print('Selected chunks:', len(docs), '| Grading:', result['search_status'], '| Scope:', result.get('query_scope'))
+    if result.get('grader_degraded'):
+        raise RuntimeError('Grader returned malformed output; fallback worked, but verify.py requires healthy Qwen grading.')
     print(f'Local model inference and JSON parsing completed in {time.perf_counter()-started:.1f}s including setup. This is not an accuracy test.')
 
 if __name__ == '__main__':

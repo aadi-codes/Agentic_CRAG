@@ -44,21 +44,29 @@ class GraphState(TypedDict):
     refined_query: str
     refinement_changed: bool
     stage_ms: dict
+    grader_degraded: bool
+    retention_rescue: bool
+    lightweight_verification: dict
+    grader_error: str
     execution_trace: Annotated[List[str], operator.add]
 
 
 def decide_to_generate(state: GraphState) -> str:
-    status = state.get('search_status')
-    scope = state.get('query_scope','uncertain')
-    if status == 'relevant' or scope == 'private':
+    """Evidence-driven path: no Qwen scope override may suppress public web.
+
+    Public missing facts -> web. Project-specific missing facts -> optional local
+    refinement, then web *only* for supplementary general context; generation
+    is explicitly forbidden from citing web for project configuration.
+    """
+    status=state.get('search_status')
+    scope=state.get('query_scope','public')
+    if scope=='private' or status=='relevant':
         return 'generate'
-    # Public, straightforward factual questions: skip needless rewrite/regrade.
-    if scope == 'public' and state.get('query_complexity') == 'simple':
-        return 'web_search' if not state.get('web_searched') else 'generate'
-    if state.get('retry_count',0) < MAX_RETRIES and state.get('query_complexity') in ('moderate','complex'):
-        if state.get('refined_query','').casefold() != state.get('question','').casefold():
-            return 'rewrite_query'
-    if scope == 'public' and not state.get('web_searched'):
+    if (scope=='project' and state.get('retry_count',0)<MAX_RETRIES
+            and state.get('refined_query','').casefold()!=state.get('question','').casefold()
+            and state.get('refined_query')):
+        return 'rewrite_query'
+    if not state.get('web_searched'):
         return 'web_search'
     return 'generate'
 
@@ -66,7 +74,7 @@ def decide_to_generate(state: GraphState) -> str:
 def decide_after_refinement(state: GraphState) -> str:
     if state.get('refinement_changed'):
         return 'retrieve'
-    if state.get('query_scope') == 'public' and not state.get('web_searched'):
+    if state.get('query_scope')!='private' and not state.get('web_searched'):
         return 'web_search'
     return 'generate'
 

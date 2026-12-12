@@ -1,4 +1,6 @@
 import os
+import hashlib
+import json
 import sys
 import warnings
 from pathlib import Path
@@ -23,10 +25,14 @@ CORPUS_PROFILE = os.getenv('CRAG_CORPUS', 'quality')
 if CORPUS_PROFILE not in ('quality', 'original'):
     raise ValueError('CRAG_CORPUS must be quality or original')
 DATA_DIR = str(ROOT / ('data_v5' if CORPUS_PROFILE == 'quality' else 'data'))
-VECTOR_DB_DIR = str(ROOT / ('vector_db_v5_quality' if CORPUS_PROFILE == 'quality' else 'vector_db_v5_original'))
+CHUNK_SIZE = int(os.getenv('CRAG_CHUNK_SIZE','250'))
+CHUNK_OVERLAP = int(os.getenv('CRAG_CHUNK_OVERLAP','25'))
+if CHUNK_SIZE < 80 or not 0 <= CHUNK_OVERLAP < CHUNK_SIZE:
+    raise ValueError('Require CRAG_CHUNK_SIZE>=80 and 0<=CRAG_CHUNK_OVERLAP<CRAG_CHUNK_SIZE')
+VECTOR_DB_DIR = str(ROOT / f'vector_db_{CORPUS_PROFILE}_c{CHUNK_SIZE}_o{CHUNK_OVERLAP}')
 RERANK_MODEL = 'cross-encoder/ms-marco-MiniLM-L6-v2'
-LOCAL_K = 3
-CANDIDATE_K = 12
+LOCAL_K = int(os.getenv("CRAG_MODERATE_K", "6"))
+CANDIDATE_K = max(12, int(os.getenv("CRAG_CANDIDATE_K", "24")))
 
 _retriever_instance = None
 _hybrid_index = None
@@ -72,10 +78,15 @@ def ingest_documents():
         return None
 
     log(f"Loaded {len(documents)} source pages")
-    text_splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=50)
+    text_splitter = RecursiveCharacterTextSplitter(chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP)
     chunks = text_splitter.split_documents(documents)
+    counters = {}
     for i, chunk in enumerate(chunks):
+        key = (chunk.metadata.get('source',''), chunk.metadata.get('page',0))
         chunk.metadata['chunk_id'] = str(i)
+        chunk.metadata['part_index'] = counters.get(key, 0)
+        counters[key] = counters.get(key, 0) + 1
+        chunk.metadata['chunk_size'] = CHUNK_SIZE
 
     embeddings = get_embeddings()
     vectorstore = Chroma(
@@ -96,9 +107,7 @@ def ingest_documents():
 
 
 def get_retriever():
-    """
-    Returns a cached Chroma retriever fetching top-3 candidate chunks.
-    """
+    """Return an equal-budget dense baseline retriever (default top-6 at 250 characters)."""
     global _retriever_instance
     if _retriever_instance is None:
         embeddings = get_embeddings()
@@ -106,7 +115,7 @@ def get_retriever():
             persist_directory=VECTOR_DB_DIR,
             embedding_function=embeddings,
         )
-        _retriever_instance = vectorstore.as_retriever(search_kwargs={"k": 3})
+        _retriever_instance = vectorstore.as_retriever(search_kwargs={"k": LOCAL_K})
     return _retriever_instance
 
 
@@ -155,3 +164,40 @@ def warmup_local_models():
 
 if __name__ == "__main__":
     ingest_documents()
+
+def neighbor_context(kept, max_chars=2200, window=1):
+    """Rescue adjacent text fragments without EVER replacing accepted evidence.
+
+    Only exact same source/page and adjacent `part_index` may expand the answer
+    context. Selected chunks always remain; the budget constrains *added* text.
+    """
+    selected=[]
+    seen=set()
+    for d in kept:
+        key=str(d.metadata.get('chunk_id',d.page_content))
+        if key not in seen:
+            selected.append(d);seen.add(key)
+    if not selected or window <= 0:
+        return selected
+    _, docs=_get_hybrid_index()
+    indices={str(d.metadata.get('chunk_id')): i for i,d in enumerate(docs)}
+    extra=[]
+    size=sum(len(d.page_content) for d in selected)
+    for anchor in selected:
+        text=anchor.page_content.strip()
+        if text.endswith(('.', '!', '?', ':', ';')) and len(text)<CHUNK_SIZE-3:
+            continue
+        pos=indices.get(str(anchor.metadata.get('chunk_id')))
+        if pos is None:continue
+        for delta in range(1,window+1):
+            for idx in (pos-delta,pos+delta):
+                if not 0<=idx<len(docs):continue
+                d=docs[idx]
+                if d.metadata.get('source') != anchor.metadata.get('source'):continue
+                if d.metadata.get('page',0) != anchor.metadata.get('page',0):continue
+                if abs(int(d.metadata.get('part_index',-100))-int(anchor.metadata.get('part_index',0)))>window:continue
+                key=str(d.metadata.get('chunk_id',d.page_content))
+                if key in seen:continue
+                if size+len(d.page_content)>max_chars:continue
+                seen.add(key);extra.append(d);size+=len(d.page_content)
+    return selected+extra

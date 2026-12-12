@@ -1,4 +1,9 @@
 import os
+# Quiet optional model initialization; benchmark keeps per-query concise progress.
+os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL','3')
+os.environ.setdefault('TRANSFORMERS_VERBOSITY','error')
+os.environ.setdefault('TOKENIZERS_PARALLELISM','false')
+os.environ.setdefault('HF_HUB_DISABLE_PROGRESS_BARS','1')
 import sys
 import time
 from pathlib import Path
