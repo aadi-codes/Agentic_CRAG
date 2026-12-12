@@ -106,6 +106,10 @@ k3.metric("Expected Route / Outcome",pct(stats['route_match']))
 k4.metric("Candidate Chunks Removed",pct(stats['removal']),f"{stats['raw']-stats['kept']}/{stats['raw']} graded")
 k5.metric("Avg Latency (CRAG / Linear)",f"{stats['crag_ms']} ms",f"Linear: {stats['naive_ms']} ms")
 st.caption("Automated reference-aware pass rates; review manually. Chunk removal is not context precision.")
+st.caption(f"Gold-source retrieval hit (applicable questions): Linear {pct(stats.get('naive_gold_hit'))}, "
+           f"CRAG {pct(stats.get('crag_gold_hit'))}. "
+           + (f"Hybrid-only control accuracy: {pct(stats['hybrid_accuracy'])} "
+              f"({stats['hybrid_ms']} ms mean)." if stats.get('hybrid_accuracy') is not None else ""))
 
 # --- SUMMARY MATRIX TABLE ---
 st.markdown(f"### Master {len(results)}-Question Trace Matrix")
@@ -118,6 +122,8 @@ for r in results:
         "Linear RAG": "✅ PASS" if r["naive_pass"] else "❌ FAIL",
         "Linear (ms)": r["naive_latency_ms"],
         "CRAG Route": r["crag_route"],
+        "Complexity": r.get("crag_complexity", "n/a"),
+        "CRAG Gold Source": r.get("crag_gold_hit"),
         "All graded chunks (Kept/Raw)": f"{r['crag_kept_chunks']}/{r['crag_raw_chunks']}",
         "CRAG Status": r["crag_status"],
         "Agentic CRAG": "✅ PASS" if r["crag_pass"] else "❌ FAIL",

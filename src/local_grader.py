@@ -1,6 +1,7 @@
 """Local instruction model, no API fallback or hidden cloud transmission."""
 import os
 import time
+from src.logging_utils import log
 from functools import lru_cache
 from src.models import CACHE_DIR
 
@@ -20,9 +21,9 @@ def get_local_grader():
         raise RuntimeError('CUDA requested but unavailable. Install a CUDA-enabled PyTorch build or use CRAG_LOCAL_DEVICE=cpu.')
     dtype = torch.float16 if device.startswith('cuda') else torch.float32
     name = local_model_name()
-    print(f'Loading local relevance grader {name} on {device} ({dtype})...', flush=True)
+    log(f'Loading grader {name} on {device} ({dtype})')
     tokenizer = AutoTokenizer.from_pretrained(name, cache_dir=CACHE_DIR, trust_remote_code=False)
-    model = AutoModelForCausalLM.from_pretrained(name, cache_dir=CACHE_DIR, torch_dtype=dtype, device_map={"": device},
+    model = AutoModelForCausalLM.from_pretrained(name, cache_dir=CACHE_DIR, dtype=dtype, device_map={"": device},
                                                 trust_remote_code=False).eval()
     class LocalGrader:
         def invoke(self, prompt):
@@ -32,11 +33,11 @@ def get_local_grader():
             text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
             inputs = tokenizer(text, return_tensors='pt', add_special_tokens=False).to(device)
             with torch.inference_mode():
-                output = model.generate(**inputs, max_new_tokens=256, do_sample=False,
+                output = model.generate(**inputs, max_new_tokens=int(os.getenv("CRAG_GRADER_MAX_TOKENS", "160")), do_sample=False,
                                         pad_token_id=tokenizer.eos_token_id)
             response = tokenizer.decode(output[0, inputs['input_ids'].shape[1]:], skip_special_tokens=True).strip()
             if not response:
                 raise RuntimeError('Local relevance grader returned empty output')
-            print(f'[LOCAL GRADER] {time.perf_counter()-started:.2f}s on {device}', flush=True)
+            log(f'[grader] {time.perf_counter()-started:.2f}s on {device}')
             return response
     return LocalGrader()

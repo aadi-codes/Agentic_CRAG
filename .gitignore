@@ -1,24 +1,22 @@
-# Python environment
+.env
 .venv/
 venv/
 __pycache__/
 *.pyc
-.ipynb_checkpoints/
+.model_cache/
+vector_db*/
+evaluation_result/run_*/
+evaluation_result/latest.json
 
-# Secrets
-.env
+# Prevent accidental uploads of renamed environment/credential files
+*.env
 .env.*
 !.env.example
+DOC-*WA*.env
+*.pem
 *.key
-
-# Downloaded models and generated databases
-models_cache/
-.model_cache/
-.cache/
-vector_db/
-chroma_db/
-*.gguf
 *.safetensors
-
-# Benchmark outputs
-evaluation_result/
+*.gguf
+models_cache/
+.ipynb_checkpoints/
+.DS_Store

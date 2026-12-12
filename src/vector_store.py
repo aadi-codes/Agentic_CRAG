@@ -38,7 +38,8 @@ def ingest_documents():
     and updates ChromaDB.
     """
     global _retriever_instance, _hybrid_index
-    print(f"Loading documents from {DATA_DIR}...")
+    from src.logging_utils import log
+    log(f"Indexing {DATA_DIR}")
 
     if not os.path.exists(DATA_DIR) or not os.listdir(DATA_DIR):
         print(f"⚠️ No files found in {DATA_DIR}. For original corpus mode, copy the reviewed original data folder from your previous project; otherwise set CRAG_CORPUS=quality.")
@@ -70,7 +71,7 @@ def ingest_documents():
         print("⚠️ No valid .txt or .pdf documents could be loaded.")
         return None
 
-    print(f"Loaded {len(documents)} page(s)/file(s). Splitting into chunks...")
+    log(f"Loaded {len(documents)} source pages")
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=50)
     chunks = text_splitter.split_documents(documents)
     for i, chunk in enumerate(chunks):
@@ -90,7 +91,7 @@ def ingest_documents():
     _retriever_instance = None
     _hybrid_index = None
 
-    print(f"✅ Successfully ingested {len(chunks)} chunks into ChromaDB at {VECTOR_DB_DIR}")
+    log(f"Indexed {len(chunks)} chunks")
     return vectorstore
 
 
@@ -132,8 +133,8 @@ def _get_hybrid_index():
     return _hybrid_index
 
 
-def retrieve_hybrid(question):
-    """Pool up to 12 locally ranked candidates; return exactly top 3 when available."""
+def retrieve_hybrid(question, k=LOCAL_K):
+    """Rank the same hybrid candidate pool and return an adaptive top-k."""
     store, docs = _get_hybrid_index()
     by_id = {d.metadata['chunk_id']: i for i,d in enumerate(docs)}
     semantic = [by_id[d.metadata['chunk_id']] for d in store.similarity_search(question, k=min(CANDIDATE_K,len(docs))) ]
@@ -143,7 +144,7 @@ def retrieve_hybrid(question):
         return []
     scores = get_reranker().predict([(question, docs[i].page_content) for i in pool], show_progress_bar=False)
     ordered = sorted(zip(pool, scores), key=lambda pair: -float(pair[1]))
-    return [docs[i] for i,_ in ordered[:LOCAL_K]]
+    return [docs[i] for i,_ in ordered[:max(1, min(int(k), CANDIDATE_K))]]
 
 
 def warmup_local_models():

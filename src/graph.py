@@ -38,24 +38,37 @@ class GraphState(TypedDict):
     retry_count: int
     was_rewritten: bool
     web_searched: bool
+    query_complexity: str
+    local_k: int
+    retrieved_sources: List[str]
+    refined_query: str
+    refinement_changed: bool
+    stage_ms: dict
     execution_trace: Annotated[List[str], operator.add]
 
 
 def decide_to_generate(state: GraphState) -> str:
-    status = state.get("search_status")
-    retry_count = state.get("retry_count", 0)
-    web_searched = state.get("web_searched", False)
+    status = state.get('search_status')
+    scope = state.get('query_scope','uncertain')
+    if status == 'relevant' or scope == 'private':
+        return 'generate'
+    # Public, straightforward factual questions: skip needless rewrite/regrade.
+    if scope == 'public' and state.get('query_complexity') == 'simple':
+        return 'web_search' if not state.get('web_searched') else 'generate'
+    if state.get('retry_count',0) < MAX_RETRIES and state.get('query_complexity') in ('moderate','complex'):
+        if state.get('refined_query','').casefold() != state.get('question','').casefold():
+            return 'rewrite_query'
+    if scope == 'public' and not state.get('web_searched'):
+        return 'web_search'
+    return 'generate'
 
-    if status == "relevant":
-        return "generate"
-    elif retry_count < MAX_RETRIES and state.get("query_scope") != "private":
-        return "rewrite_query"
-    elif not web_searched and state.get("query_scope") == "public":
-        print("🌐 [ROUTER] Local retrieval failed after rewrite. Triggering Web Search Fallback...")
-        return "web_search"
-    else:
-        print("⏹️ [ROUTER] Permitted retrieval exhausted. Generate supported partial answer or refuse.")
-        return "generate"
+
+def decide_after_refinement(state: GraphState) -> str:
+    if state.get('refinement_changed'):
+        return 'retrieve'
+    if state.get('query_scope') == 'public' and not state.get('web_searched'):
+        return 'web_search'
+    return 'generate'
 
 
 def build_crag_graph():
@@ -82,8 +95,9 @@ def build_crag_graph():
         },
     )
 
-    workflow.add_edge("rewrite_query", "retrieve")
-    workflow.add_edge("web_search", "grade_docs")
+    workflow.add_conditional_edges('rewrite_query', decide_after_refinement,
+        {'retrieve':'retrieve','web_search':'web_search','generate':'generate'})
+    workflow.add_edge("web_search", "generate")
     workflow.add_edge("generate", "check_hallucination")
     workflow.add_edge("check_hallucination", END)
 

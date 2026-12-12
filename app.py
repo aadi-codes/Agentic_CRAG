@@ -71,7 +71,7 @@ with st.sidebar:
         os.makedirs(DATA_DIR, exist_ok=True)
         for uf in uploaded_files:
             (Path(DATA_DIR) / uf.name).write_bytes(uf.getbuffer())
-        st.success(f"Saved {len(uploaded_files)} file(s) to {DATA_DIR}.")
+        st.warning(f"Saved {len(uploaded_files)} file(s) to {DATA_DIR}. This changes the benchmark corpus; run a new evaluation (do not resume an old one).")
 
     if st.button("🔄 Re-index ChromaDB", use_container_width=True):
         with st.spinner("Updating local vector index..."):
@@ -141,8 +141,9 @@ if run_clicked and user_query.strip():
         round((1 - (kept_chars / raw_chars)) * 100) if raw_chars > 0 and kept_chars > 0 else (100 if raw_chars > 0 and kept_chars == 0 else 0)
     )
 
-    if web_searched and status == "verified":
-        source_used = "Web Fallback"
+    source_types = {d.metadata.get('source_type','local') for d in final_output.get('documents',[])}
+    if status == 'verified' and 'web' in source_types:
+        source_used = 'Mixed Local + Web' if 'local' in source_types else 'Web Fallback'
     elif status == "verified":
         source_used = "Local ChromaDB"
     else:
@@ -156,6 +157,8 @@ if run_clicked and user_query.strip():
     m3.metric("Final Batch Characters Removed", f"{compression_pct}%")
     m4.metric("Guardrail Outcome", status.replace("_", " ").title())
     m5.metric("CRAG Latency", f"{crag_latency_ms} ms")
+    st.caption(f"Query complexity: {final_output.get('query_complexity','unknown')} | "
+               f"Node times: {final_output.get('stage_ms',{})}")
 
     # --- VISUAL STEP-BY-STEP EXECUTION TRACE ---
     with st.expander("🧭 Agentic Graph Execution Trace (Node-by-Node Path)", expanded=True):

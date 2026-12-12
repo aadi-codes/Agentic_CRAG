@@ -19,10 +19,31 @@ os.environ.setdefault("SENTENCE_TRANSFORMERS_HOME", CACHE_DIR)
 
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_groq import ChatGroq
+from src.logging_utils import log
 
 _embeddings_instance = None
 _slm_instance = None
 _json_slm_instance = None
+_cloud_usage = {'calls': 0, 'input_tokens': 0, 'output_tokens': 0}
+
+
+def usage_from_message(message):
+    meta = getattr(message,'usage_metadata',None) or {}
+    raw = getattr(message,'response_metadata',{}).get('token_usage',{}) or {}
+    if not isinstance(meta, dict): meta = {}
+    if not isinstance(raw, dict): raw = {}
+    return {'calls': 1,
+        'input_tokens': int(meta.get('input_tokens') or raw.get('prompt_tokens') or 0),
+        'output_tokens': int(meta.get('output_tokens') or raw.get('completion_tokens') or 0)}
+
+
+def usage_snapshot():
+    return dict(_cloud_usage)
+
+
+def usage_delta(before, after=None):
+    after = after or usage_snapshot()
+    return {k: after.get(k,0)-before.get(k,0) for k in _cloud_usage}
 
 
 def get_embeddings():
@@ -31,7 +52,7 @@ def get_embeddings():
     """
     global _embeddings_instance
     if _embeddings_instance is None:
-        print("Loading local embedding model (cached singleton)...")
+        log("Loading local embeddings")
         _embeddings_instance = HuggingFaceEmbeddings(
             model_name="sentence-transformers/all-MiniLM-L6-v2",
             model_kwargs={"device": "cpu"},
@@ -47,16 +68,19 @@ class CheckedSLM:
         self.client = client
 
     def invoke(self, prompt):
-        for attempt in range(1, 4):
+        for attempt in range(1, 3):
             message = self.client.invoke(prompt)
+            record = usage_from_message(message)
+            for k,v in record.items():
+                _cloud_usage[k] += v
             content = message.content
             reason = message.response_metadata.get("finish_reason", "unknown")
             if isinstance(content, str) and content.strip() and reason != "length":
                 return content.strip()
-            print(f"  [SLM] Empty or truncated final output (finish={reason}, attempt {attempt}/3).", flush=True)
-            if attempt < 3:
+            log(f"[Groq] incomplete output (finish={reason}, attempt {attempt}/2)")
+            if attempt < 2:
                 time.sleep(attempt)
-        raise RuntimeError("SLM returned no complete final answer after 3 attempts")
+        raise RuntimeError("SLM returned no complete final answer after 2 attempts")
 
 
 def get_local_slm(json_mode=False):
@@ -67,9 +91,9 @@ def get_local_slm(json_mode=False):
         return cached
     if not os.getenv("GROQ_API_KEY"):
         raise EnvironmentError("GROQ_API_KEY not found. Add it to the project .env file.")
-    print(f"Initializing Groq SLM client (openai/gpt-oss-20b, JSON mode={json_mode})...")
+    log(f"Initializing Groq LLM (JSON mode={json_mode})")
     llm = ChatGroq(model="openai/gpt-oss-20b", temperature=0.1,
-                   max_tokens=4096, max_retries=3,
+                   max_tokens=640 if json_mode else 1536, max_retries=2,
                    reasoning_effort="low")
     if json_mode:
         llm = llm.bind(response_format={"type": "json_object"})
