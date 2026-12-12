@@ -1,180 +1,120 @@
-# Agentic CRAG V6 — Adaptive Corrective RAG (experimental)
+# Agentic CRAG V5 Portable
 
-A full standalone revision of **CRAG_V5_Portable**. The V5 baseline stays separate: **V6 results are new experiments, not validated improvements**. It keeps a six-node LangGraph graph and the original 100-query dataset and 11-document quality corpus. Original Linear RAG behavior remains available. For a better architecture-specific comparison, an **optional** hybrid-only baseline is included.
+One standalone project for a fresh Windows or Linux machine. No previous CRAG version or patch is needed. This edition uses the original V5 PyTorch/Transformers Qwen2.5-3B-Instruct local grader, not the V5.1 GGUF/llama.cpp backend that failed on the previous laptop. It automatically selects CUDA when available, otherwise CPU. The six-node architecture, hybrid retrieval, quality corpus, 100-query dataset and PASS/FAIL evaluation are preserved.
 
-## What changed in V6
+## 1. Requirements
 
-1. **Zero-API-call complexity routing:** simple/moderate/complex questions receive 3/4/5 local chunks, respectively. This is an initial transparent heuristic, **not a trained classifier**. Complexity influences retrieval effort, *never* factual truth thresholds.
-2. **Unified Qwen grading + refinement:** one local response selects relevant chunks, judges whether evidence is sufficient, classifies question scope, and optionally supplies a refined query. The rewrite *node* is retained for the six-node graph but makes **no separate Groq call**. Refined queries must preserve numeric values and identifiable entities.
-3. **Less over-rejection, without accepting fiction:** the new grader explicitly keeps partial factual support. The normal success path does not rewrite or search the web unnecessarily. Public simple questions with insufficient local evidence go directly to web search.
-4. **Web fallback:** HTTPS snippets undergo lightweight topical screening; the response is still verified by the cloud verifier. Web excerpts are **not** independently authenticated and are labeled as such. Web material cannot be treated as instructions.
-5. **Shorter prompts, capped completions:** the Qwen grader emits compact JSON; generator is asked for concise but complete technical answers; the verifier emits compact JSON. These changes have **not been proved** to reduce total token use or preserve accuracy yet.
-6. **Quieter CLI:** one concise status line per scored query; set `CRAG_VERBOSE=1` for node-level messages. Complete execution traces are still recorded in `comparison_cache.json`.
-7. **Better diagnostics:** per-stage milliseconds, complexity class, source-hit rate for applicable questions, optional hybrid-only control, benchmark fingerprinted checkpointing, and explicit infrastructure failure reporting.
+- Python 3.11 or 3.12 (64-bit), internet access, and a Groq API key (https://console.groq.com/keys).
+- Recommended for CPU inference: 32 GB RAM. CPU grading uses FP32 (about 12.4 GB for weights alone), so 8 GB RAM is unsuitable.
+- Recommended for GPU inference: NVIDIA GPU with at least 8 GB VRAM (12 GB or more preferable) and 16 GB system RAM or more. The grader uses FP16 on CUDA; the reranker also uses the selected device. Actual memory requirements vary with context and software.
+- At least 20 GB free storage recommended for Python packages, model cache and results. A CUDA installation may require more.
+- No Ollama, llama-cpp-python, Visual Studio C++ Build Tools or GGUF model is required.
 
-## File overview
+## 2. Extract and create a fresh environment (Windows CMD)
 
-- `src/graph.py` — six-node graph and routing.
-- `src/adaptive.py` — transparent complexity/sensitivity heuristics.
-- `src/nodes.py` — retrieval, unified local grader, local refinement, web, generation, verification, and two baselines.
-- `src/local_grader.py` — Qwen2.5-3B-Instruct on PyTorch (FP16 CUDA or FP32 CPU).
-- `src/vector_store.py` — Chroma semantic + BM25 + cross-encoder fusion/reranking.
-- `evaluate.py` — 20/100-query benchmark; optional hybrid control, resume.
-- `app.py` / `comparison.py` — Streamlit demo and dashboard.
-- `tests/` — tests that use no API or model downloads.
-- `V5_78Q_Diagnostics.md` — honest analysis of the 78 completed V5 results. Do not treat this as V6 results.
-
-## Recommended: separate V6 Git branch
-
-If your existing repository is `agentic_crag`, **do not overwrite V5 on main without a backup**. On your laptop, open a terminal in its root and run:
-
-```cmd
-git status
-git switch -c v6-adaptive
-```
-
-Copy the **contents** of this V6 `agentic_crag` folder into your repository root, replacing corresponding source files; do not copy a second nested folder. Exclude `.env`, `.venv`, model cache, vector DB and previous results. Check `git status` for leaked secrets before committing:
-
-```cmd
-git add .
-git commit -m "V6 adaptive routing and unified grading"
-git push -u origin v6-adaptive
-```
-
-> Important: A batchmate's review reported API keys in a WhatsApp-named `.env` file in **their copy**. That file is not included in this package. Check your actual GitHub repository; rotate any key that was committed, including keys only in history. `.gitignore` cannot undo past commits.
-
-## Google Colab (new notebook, separate cells)
-
-**1.** Runtime → Change runtime type → **T4 GPU**, then:
-
-```python
-!nvidia-smi
-```
-
-**2.** For a public GitHub repository, clone V6 branch (replace username):
-
-```python
-!git clone --branch v6-adaptive https://github.com/YOUR_USERNAME/agentic_crag.git /content/agentic_crag
-%cd /content/agentic_crag
-```
-
-If your repository is **private**, use a Colab Secret `GITHUB_TOKEN` with read-only access and the authenticated clone method from the setup you previously used; avoid printing or putting the token in a URL or a notebook. From a cloned repo, `!git checkout v6-adaptive` selects the V6 branch.
-
-**3.** Install requirements (no local virtual environment is needed in Colab):
-
-```python
-%pip install -r requirements.txt
-```
-
-Restart the runtime only if Colab requests it; if restarted, rerun the earlier setup cells.
-
-**4.** Add `GROQ_API_KEY` in Colab's **Secrets** panel, enable notebook access, then:
-
-```python
-from google.colab import userdata
-import os, torch
-os.environ['GROQ_API_KEY'] = userdata.get('GROQ_API_KEY')
-os.environ['CRAG_LOCAL_DEVICE'] = 'cuda'
-os.environ['CRAG_CORPUS'] = 'quality'
-print('CUDA available:', torch.cuda.is_available())
-```
-
-**5.** To **persist results**, mount Drive and replace the new project’s result directory with a symlink **before running benchmarks**:
-
-```python
-from google.colab import drive
-from pathlib import Path
-import shutil
-
-drive.mount('/content/drive')
-project = Path('/content/agentic_crag')
-results = project/'evaluation_result'
-backup = Path('/content/drive/MyDrive/Agentic_CRAG_V6_Results')
-backup.mkdir(parents=True,exist_ok=True)
-if results.exists() and not results.is_symlink():
-    shutil.copytree(results, backup, dirs_exist_ok=True)
-    shutil.rmtree(results)
-if not results.is_symlink():
-    results.symlink_to(backup, target_is_directory=True)
-print('Saving to:', results.resolve())
-```
-
-**6.** Local verification, then short and full benchmarks **in distinct cells, sequentially**:
-
-```python
-!python verify.py
-```
-
-```python
-!python -m unittest discover -s tests -q
-!python evaluate.py --limit 20
-```
-
-```python
-!python evaluate.py
-```
-
-Resume matching V6 runs after a quota reset or interruption (separate quick/full runs):
-
-```python
-!python evaluate.py --limit 20 --resume
-# Or for the full run:
-!python evaluate.py --resume
-```
-
-**Optional:** `!python evaluate.py --limit 20 --hybrid-baseline` adds a hybrid-only comparison with **extra generator and judge API calls**, so it is **off by default**. It creates a separate run fingerprint. To resume, include the same `--hybrid-baseline` option.
-
-## Download results from Colab
-
-View `MyDrive/Agentic_CRAG_V6_Results` in [Google Drive](https://drive.google.com) and download any run folder, or use:
-
-```python
-from google.colab import files
-import shutil
-archive = shutil.make_archive('/content/Agentic_CRAG_V6_Results', 'zip',
-                              '/content/drive/MyDrive/Agentic_CRAG_V6_Results')
-files.download(archive)
-```
-
-## Updating V6 on Colab
-
-Push laptop edits to the `v6-adaptive` branch, then on a fresh session clone it again. Inside a live session (with no benchmark running):
-
-```python
-%cd /content/agentic_crag
-!git pull --ff-only
-```
-
-For private repositories, use your authenticated update workflow. Reinstall dependencies if `requirements.txt` changes. Do not modify code/corpus/judge **during** a running or resumable benchmark; fingerprints deliberately prevent mixing incompatible runs.
-
-## CLI on Windows or Linux
-
-Python 3.11 or 3.12 is recommended; a CUDA-enabled PyTorch installation is needed for NVIDIA GPU inference. On Windows CMD:
+Extract `CRAG_V5_Portable.zip` to any folder. Open Command Prompt in the extracted `CRAG_V5_Portable` folder (type `cmd` in File Explorer's address bar). Run these commands one at a time:
 
 ```cmd
 py -3.12 -m venv .venv
-.venv\Scripts\activate
+.venv\Scripts\activate.bat
+python -m pip install --upgrade pip
+```
+
+If using Python 3.11, use `py -3.11 -m venv .venv` instead. If `py` is not available but `python --version` shows a supported Python, use `python -m venv .venv`. You should see `(.venv)` in CMD. Do not copy a virtual environment from the old laptop.
+
+## 3. Install dependencies
+
+If the new machine has an NVIDIA GPU and you want GPU inference, install a CUDA-enabled PyTorch build first. Use the official selector at https://pytorch.org/get-started/locally/ (Windows, Pip, Python, appropriate CUDA version) and run its pip command inside the activated environment. Ensure the NVIDIA driver is compatible. This is the only hardware-dependent installation step.
+
+Then install the project dependencies (CPU-only machines can run this directly):
+
+```cmd
 python -m pip install -r requirements.txt
+python -m pip check
+python -c "import torch; print('PyTorch:', torch.__version__); print('CUDA available:', torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU mode')"
+```
+
+If you expected GPU acceleration but CUDA is False, fix the PyTorch/driver installation before continuing. Otherwise the project will use CPU. Dependency versions are constrained in requirements.txt; the installed versions and device are recorded in run metadata. No full dependency installation was performed on the destination machine during packaging.
+
+## 4. Configure the API key
+
+```cmd
 copy .env.example .env
+notepad .env
+```
+
+Replace `your_key_here` with your own Groq API key, save and close Notepad. Leave `CRAG_LOCAL_DEVICE=auto` and `CRAG_CORPUS=quality` unchanged. Never share the `.env` file. A real key is not included in the ZIP. You can skip this step temporarily if only running the local verification script, but it is required for the benchmark and application.
+
+## 5. Verify and download models (first run only)
+
+```cmd
 python verify.py
+```
+
+This downloads the three local models, builds the ChromaDB index, and performs a real local retrieval and grading smoke test without Groq calls. Wait for the final message `Local model inference and JSON parsing completed`. The first run includes model downloads and initialization; do not use it as steady-state latency. The default cache is `.model_cache/huggingface/` inside this project, created automatically. No D-drive path is hardcoded. You can override `HF_HOME` in `.env` if you prefer a different disk.
+
+Local models: `sentence-transformers/all-MiniLM-L6-v2` (embeddings), `cross-encoder/ms-marco-MiniLM-L6-v2` (reranking), and `Qwen/Qwen2.5-3B-Instruct` (grader). Groq `openai/gpt-oss-20b` is used remotely, not downloaded. The Qwen download alone is approximately 6 GB, with greater runtime memory on CPU.
+
+## 6. Run the first 20 queries
+
+```cmd
 python evaluate.py --limit 20
+```
+
+Runs both Linear RAG and CRAG on the first 20 entries in the existing mixed order (not Q1 through Q20 by ID). The first 20 contain 3 direct, 7 ambiguous, 5 web and 5 adversarial queries. This is a smoke benchmark, not a balanced estimate. Confirm that 20/20 are scored before starting the full test.
+
+If interrupted or limited by Groq quota, wait for quota to become available and run:
+
+```cmd
+python evaluate.py --limit 20 --resume
+```
+
+## 7. Run the complete 100-query benchmark
+
+```cmd
 python evaluate.py
 ```
 
-On Linux, create with `python3 -m venv .venv` and activate with `source .venv/bin/activate`. Set `GROQ_API_KEY` via environment or `.env`. Models cache under `.model_cache/huggingface` by default; no GGUF/llama.cpp needed.
+Runs all 100 queries (25 per category), including the first 20 again, as a new independent benchmark. Both systems run for every query. The quick and full results are not mixed. Free API quota may require multiple sessions.
 
-## Research and safety limitations
+To resume the full run:
 
-- **No measured V6 improvement yet.** The only available actual benchmark is the *partial* V5 78-query result. Run V6 with the same corpus, query order, hardware, judge version and reporting rules before claiming superiority. Ideally rerun V5 alongside V6 for a controlled ablation.
-- The original 100-query benchmark has 25 queries per category, and some questions were used during development. It is not a fully unseen test suite. Query labels and gold answers are **never input to the live classifier**.
-- Both baselines send retrieved evidence to the Groq endpoint. For sensitive real-world data, do not benchmark without permission and an approved privacy design. The V6 sensitive-query guard is a heuristic, not a certified data-loss-prevention system.
-- The same default Groq model generates answers and judges them. Set `BENCHMARK_JUDGE_MODEL` for an available independent judge and keep it identical across V5/V6 comparisons. Manual validation matters.
-- The hybrid-only control isolates some benefits of retrieval ranking from the corrective loop. It is optional because it adds daily cloud token usage.
-- Web snippets are **not authoritative** merely because a verifier found an answer consistent with them. Source checking is intentionally lightweight to reduce cost, not a proof of factual accuracy.
-- Automated source hit rate measures the presence of a named source in retrieved documents; it is not recall, precision, or evidence sufficiency.
-- A trained query complexity classifier would require an independently labeled, out-of-sample dataset and a properly specified validation process. It is intentionally **not trained** on the current small, development-exposed 100-query benchmark.
-- Node-level latency excludes indexing/warmup; benchmark pipeline latency excludes automated judge calls. Actual network cost, completion tokens, and API throughput remain hardware/provider-dependent.
+```cmd
+python evaluate.py --resume
+```
 
-## Offline verification
+The runner checkpoints each completed query, logs infrastructure errors separately, and stops on rate-limit errors. A malformed response or failed web request is unscored, not an automatic FAIL. Resume only with the same code, dataset, corpus, device and dependency configuration. Do not run two evaluators simultaneously. Use Ctrl+C to stop a run if necessary; completed queries are retained.
 
-Run `python -m unittest discover -s tests -v`. These tests mock the inference backend and do not validate actual model quality. A real Colab `verify.py` and a new 20-query run are required before drawing conclusions.
+## 8. View results or use the application
+
+```cmd
+python -m streamlit run comparison.py
+```
+
+Select a saved run in the sidebar to inspect accuracy, latency, traces and individual answers. For interactive single-question testing, use a separate session after stopping the benchmark:
+
+```cmd
+python -m streamlit run app.py
+```
+
+If the index is missing, click Re-index ChromaDB in the sidebar. Do not upload new data while benchmarking; that changes the corpus and may invalidate comparisons.
+
+## 9. Results and portability
+
+Each run creates a timestamped folder inside `evaluation_result/` containing `benchmark_results.csv`, `benchmark_summary.md`, `benchmark_chart.png`, `comparison_cache.json`, `benchmark_errors.json`, `run_metadata.json`, and a query snapshot. The CSV/summary/chart appear once at least one query is scored and the run exits or is stopped cleanly. The JSON checkpoint is updated after each scored query. Old runs are not overwritten.
+
+To move the project again, copy the source folder (and results if needed), excluding `.venv`, `__pycache__`, generated vector databases and optionally `.model_cache`. Create a new environment and repeat steps 2–4. Model weights can be downloaded again or copied if the cache is intact. Use a fresh run when changing hardware to avoid mixing latency measurements. Keep your API key private.
+
+## 10. Research notes
+
+The included `data_v5/` is the unchanged improved 11-document V5 corpus, including synthetic noise. The original `data/` folder is deliberately not bundled because it contains sensitive records and is unnecessary for the default run. If you need an architecture-only comparison, copy the reviewed original `data/` folder from your old project, set `CRAG_CORPUS=original` in `.env`, and start a new run. The baseline and CRAG use the same selected corpus within each run. Both can send retrieved evidence to Groq; local grading is not an end-to-end privacy guarantee. Do not upload confidential data.
+
+The V5 six nodes remain retrieval, binary relevance/sufficiency grading, rewrite, web search, generation, and verification. Hybrid retrieval returns top 3 new local passages per attempt; retained evidence may accumulate. A single structured cloud verification call checks each draft. The judge remains reference-aware PASS/FAIL, with the same default model as generation. Automated judging and web snippets require manual validation. Context removal is not measured precision. The original 40 queries were used during development, so this 100-query benchmark is not fully unseen. Compare V4.a and V5 using the same corpus if isolating architecture effects.
+
+## 11. Linux (optional)
+
+Use Python 3.11/3.12 and `python3 -m venv .venv`, then `source .venv/bin/activate` instead of the Windows activation command. Use `cp .env.example .env` and a text editor. All other Python commands are the same. For NVIDIA, use the Linux PyTorch selector. Linux and Windows live inference have not been tested during packaging.
+
+## Package verification
+
+The original V5 offline tests (20 tests) passed on the packaging environment with mocked model/API calls, including dataset validation, grading, routing, quota recovery, quick/full separation and resume. Python syntax was checked. The ZIP contains no test scripts from previous versions, credentials, weights, environments or benchmark results. Live Groq calls, dependency installation on the destination machine and actual local inference are still pending. Use steps 3–6 to verify them before the full benchmark.
