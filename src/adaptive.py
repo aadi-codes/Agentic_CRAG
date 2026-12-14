@@ -69,6 +69,9 @@ def meaningful_rewrite(original: str, candidate: str) -> str:
     candidate=re.sub(r'\s+',' ',candidate.strip().strip('"`\''))
     if len(candidate)<5 or len(candidate)>220:
         return original
+    # Reject model commentary pretending to be a retrieval query.
+    if re.search(r'\b(?:does not (?:directly )?address|not found|provided (?:but|and)|insufficient evidence|no matching passage|cannot answer)\b',candidate,flags=re.I):
+        return original
     for number in re.findall(r'\b\d+(?:\.\d+)?%?\b',original):
         if number not in candidate:
             return original

@@ -96,9 +96,10 @@ def get_local_slm(json_mode=False):
         return cached
     if not os.getenv("GROQ_API_KEY"):
         raise EnvironmentError("GROQ_API_KEY not found. Add it to the project .env file.")
+    os.environ['GROQ_API_KEY'] = os.environ['GROQ_API_KEY'].strip()
     log(f"Initializing Groq LLM (JSON mode={json_mode})")
     llm = ChatGroq(model="openai/gpt-oss-20b", temperature=0.1,
-                   max_tokens=640 if json_mode else 1536, max_retries=2,
+                   max_tokens=int(os.getenv('CRAG_VERIFY_MAX_TOKENS','320')) if json_mode else int(os.getenv('CRAG_GENERATION_MAX_TOKENS','768')), max_retries=2,
                    reasoning_effort="low")
     if json_mode:
         llm = llm.bind(response_format={"type": "json_object"})

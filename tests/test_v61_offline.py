@@ -67,7 +67,7 @@ class RouteTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[1]/'src'/'graph.py'
         tree = ast.parse(path.read_text(encoding='utf-8'))
         fns = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ('decide_to_generate','decide_after_refinement')]
-        namespace={'GraphState':dict,'MAX_RETRIES':1}
+        namespace={'GraphState':dict,'MAX_RETRIES':1,'re':__import__('re')}
         exec(compile(ast.Module(body=fns,type_ignores=[]),str(path),'exec'),namespace)
         cls.route=staticmethod(namespace['decide_to_generate'])
         cls.after=staticmethod(namespace['decide_after_refinement'])
@@ -82,7 +82,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.route({'search_status':'partial','query_scope':'public', 'query_complexity':'moderate'}),'web_search')
 
     def test_project_may_use_web_for_general_background(self):
-        self.assertEqual(self.route({'search_status':'irrelevant','query_scope':'project','query_complexity':'simple'}),'web_search')
+        self.assertEqual(self.route({'search_status':'irrelevant','query_scope':'project','query_complexity':'simple','original_question':'Compare our project with industry standard practices'}),'web_search')
 
     def test_simple_public_web_no_rewrite(self):
         self.assertEqual(self.route({'search_status':'partial','query_scope':'public','query_complexity':'simple'}),'web_search')
@@ -91,7 +91,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.route({'search_status':'partial','query_scope':'project','query_complexity':'complex','question':'before','refined_query':'after','retry_count':0}),'rewrite_query')
 
     def test_refinement_no_change(self):
-        self.assertEqual(self.after({'refinement_changed':False,'query_scope':'project'}),'web_search')
+        self.assertEqual(self.after({'refinement_changed':False,'query_scope':'project'}),'generate')
 
     def test_refinement_changed(self):
         self.assertEqual(self.after({'refinement_changed':True,'query_scope':'project'}),'retrieve')
@@ -111,7 +111,7 @@ class GraderParserTests(unittest.TestCase):
         sys.modules['langchain_core.documents']=doc_mod
         for name, attrs in {
             'src.models': {'get_local_slm': lambda **kwargs: None},
-            'src.vector_store': {'get_retriever':lambda:None,'retrieve_hybrid':lambda q,k=6:[], 'neighbor_context':lambda docs,**kw:docs},
+            'src.vector_store': {'get_retriever':lambda:None,'retrieve_hybrid':lambda q,k=6:[], 'neighbor_context':lambda docs,**kw:docs,'parent_passages':lambda docs,**kw:docs},
             'src.local_grader': {'get_local_grader':lambda:None},
             'ddgs': {'DDGS':object},
         }.items():

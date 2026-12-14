@@ -12,6 +12,10 @@ import time
 from datetime import datetime, timezone
 import shutil
 import traceback
+
+def redact_secrets(value):
+    """Prevent Groq/Tavily tokens from leaking through SDK tracebacks."""
+    return re.sub(r'(?i)\b(?:gsk_[A-Za-z0-9_-]+|tvly-[A-Za-z0-9_-]+)\b', '[REDACTED_API_KEY]', str(value))
 import uuid
 from dotenv import load_dotenv
 from pathlib import Path
@@ -21,7 +25,7 @@ RESULT_ROOT = ROOT / 'evaluation_result'
 LATEST = RESULT_ROOT / 'latest.json'
 load_dotenv(ROOT / '.env')
 DATASET = ROOT / 'test_queries.json'
-VERSION = '100-query-v6.1-evidence-aware'
+VERSION = '100-query-v6.2-accuracy-first'
 HYBRID_BASELINE = os.getenv('CRAG_HYBRID_BASELINE','0') == '1'
 CORPUS_PROFILE = os.getenv('CRAG_CORPUS', 'quality')
 CORPUS_DIR = ROOT / ('data_v5' if CORPUS_PROFILE == 'quality' else 'data')
@@ -73,14 +77,16 @@ def fingerprint():
     for path in paths:
         h.update(str(path.relative_to(ROOT)).encode()); h.update(path.read_bytes())
     h.update(os.getenv('BENCHMARK_JUDGE_MODEL', 'openai/gpt-oss-20b').encode())
+    # Presence only; never fingerprint or expose the credential itself.
+    h.update(f'tavily_enabled={bool(os.getenv("TAVILY_API_KEY","").strip())}'.encode())
     h.update(json.dumps(runtime_info(), sort_keys=True).encode())
-    for key, default in [('CRAG_CORPUS','quality'),('CRAG_LOCAL_GRADER_MODEL','Qwen/Qwen2.5-3B-Instruct'),('CRAG_LOCAL_DEVICE','auto'),('CRAG_HYBRID_BASELINE','0'),('CRAG_GRADER_MAX_TOKENS','160')]:
+    for key, default in [('CRAG_CORPUS','quality'),('CRAG_LOCAL_GRADER_MODEL','Qwen/Qwen2.5-3B-Instruct'),('CRAG_LOCAL_DEVICE','auto'),('CRAG_HYBRID_BASELINE','0'),('CRAG_GRADER_MAX_TOKENS','128')]:
         h.update(f'{key}={os.getenv(key, default)}'.encode())
     for key,default in [('CRAG_CHUNK_SIZE','250'),('CRAG_CHUNK_OVERLAP','25'),
         ('CRAG_SIMPLE_K','6'),('CRAG_MODERATE_K','6'),('CRAG_COMPLEX_K','8'),
         ('CRAG_CANDIDATE_K','24'),('CRAG_NEIGHBOR_WINDOW','1'),('CRAG_ALLOW_WEB','1'),
         ('CRAG_MAX_CONTEXT_CHARS','2200'),('CRAG_GRADER_ATTEMPTS','2'),
-        ('CRAG_WEB_K','4')]:
+        ('CRAG_WEB_K','4'),('CRAG_PROTECT_TOP_EVIDENCE','1'),('CRAG_MAX_PARENT_PASSAGES','5'),('CRAG_GENERATION_MAX_TOKENS','768'),('CRAG_VERIFY_MAX_TOKENS','320'),('CRAG_WEB_PROVIDER','auto')]:
         h.update(f'{key}={os.getenv(key,default)}'.encode())
     return h.hexdigest()
 
@@ -293,7 +299,12 @@ def run_single_comparison(tc):
                     if a.netloc else expected == actual)
         return any(matches(g, s) for g in gold for s in sources)
     result = {**tc, 'optimized_query': crag.get('question', question), 'was_rewritten': bool(crag.get('was_rewritten')),
-        'web_searched': bool(crag.get('web_searched')), 'naive_latency_ms': naive['latency_ms'],
+        'web_searched': bool(crag.get('web_searched')),
+        'web_provider':crag.get('web_provider','none'),
+        'web_result_state':crag.get('web_result_state','not_used'),
+        'web_hit_count':crag.get('web_hit_count',0),
+        'web_error_count':crag.get('web_error_count',0),
+        'naive_latency_ms': naive['latency_ms'],
         'naive_chunks_used': naive['doc_count'], 'naive_answer': naive['answer'], 'naive_sources': sources(naive['documents']),
         'naive_pass': npass, 'crag_route': '+'.join(tags) or 'DirectLocal', 'crag_raw_chunks': raw,
         'crag_kept_chunks': kept, 'crag_pruned_chunks': raw-kept, 'crag_final_chunks': len(docs),
@@ -334,6 +345,8 @@ def summarize(rows):
         grader_degraded=sum(bool(r.get('grader_degraded')) for r in rows),
         retention_rescues=sum(bool(r.get('retention_rescue')) for r in rows),
         web_count=sum(bool(r.get('web_searched')) for r in rows),
+        web_evidence_count=sum(bool(r.get('web_hit_count')) for r in rows),
+        web_empty_count=sum(r.get('web_searched',False) and not r.get('web_hit_count') for r in rows),
         crag_calls_per_query=round(sum(r.get('crag_cloud_usage',{}).get('calls',0) for r in rows)/len(rows),2) if rows else None,
         crag_cloud_tokens_per_query=round(sum(r.get('crag_cloud_usage',{}).get('input_tokens',0)+r.get('crag_cloud_usage',{}).get('output_tokens',0) for r in rows)/len(rows)) if rows else None,
         hybrid_accuracy=rate([r for r in rows if r.get('hybrid_pass') is not None], 'hybrid_pass'),
@@ -417,7 +430,7 @@ def run_benchmark(resume=False, delay=2.0, progress=None, limit=None):
     else:
         run = new_run(cases)
         rows = []
-    print(f'V6.1 benchmark: {len(cases)} queries; results: {run}', flush=True)
+    print(f'V6.2 benchmark: {len(cases)} queries; results: {run}', flush=True)
     if ingest_documents() is None:
         raise RuntimeError('No valid documents to index.')
     get_retriever()
@@ -438,10 +451,10 @@ def run_benchmark(resume=False, delay=2.0, progress=None, limit=None):
                 # Infrastructure and programming errors are unscored; record the
                 # exception type and traceback for diagnosis, never fabricate a pass.
                 previous = errors.get(tc['id'], {})
-                errors[tc['id']] = {'query': tc['query'], 'error': str(exc), 'type': type(exc).__name__,
-                    'attempts': previous.get('attempts', 0) + 1, 'traceback': traceback.format_exc()}
+                errors[tc['id']] = {'query': tc['query'], 'error': redact_secrets(exc), 'type': type(exc).__name__,
+                    'attempts': previous.get('attempts', 0) + 1, 'traceback': redact_secrets(traceback.format_exc())}
                 atomic_json(error_path, errors)
-                print(f'  [UNSCORED] {tc["id"]}: {type(exc).__name__}: {exc}', flush=True)
+                print(f'  [UNSCORED] {tc["id"]}: {type(exc).__name__}: {redact_secrets(exc)}', flush=True)
                 if getattr(exc, 'status_code', None) == 429 or type(exc).__name__ == 'RateLimitError' or 'rate_limit_exceeded' in str(exc):
                     print('Rate limit reached. Stopping cleanly; resume when quota is available.', flush=True)
                     break

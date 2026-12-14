@@ -153,7 +153,13 @@ def retrieve_hybrid(question, k=LOCAL_K):
         return []
     scores = get_reranker().predict([(question, docs[i].page_content) for i in pool], show_progress_bar=False)
     ordered = sorted(zip(pool, scores), key=lambda pair: -float(pair[1]))
-    return [docs[i] for i,_ in ordered[:max(1, min(int(k), CANDIDATE_K))]]
+    result=[]
+    for rank, (idx,score) in enumerate(ordered[:max(1,min(int(k),CANDIDATE_K))]):
+        meta=dict(docs[idx].metadata)
+        meta['rerank_score']=float(score)
+        meta['retrieval_rank']=rank
+        result.append(Document(page_content=docs[idx].page_content,metadata=meta))
+    return result
 
 
 def warmup_local_models():
@@ -201,3 +207,57 @@ def neighbor_context(kept, max_chars=2200, window=1):
                 if size+len(d.page_content)>max_chars:continue
                 seen.add(key);extra.append(d);size+=len(d.page_content)
     return selected+extra
+
+
+
+def parent_passages(anchors, max_chars=2200, window=1, max_passages=6):
+    """Expand top-ranked 250-character hits into bounded parent evidence.
+
+    Source/page boundaries are mandatory. No unrelated document can be joined.
+    Avoids duplicating already covered anchors; selected evidence remains intact.
+    """
+    from src.evidence import combine_parent_passage, pack_evidence
+    if not anchors:
+        return []
+    if window <= 0:
+        return pack_evidence(anchors,budget=max_chars,max_docs=max_passages)
+    _, corpus = _get_hybrid_index()
+    positions={str(d.metadata.get('chunk_id')):i for i,d in enumerate(corpus)}
+    output=[]
+    seen_anchors=set()
+    remaining=max_chars
+    for anchor in anchors:
+        cid=str(anchor.metadata.get('chunk_id', ''))
+        if cid in seen_anchors:
+            continue
+        ix=positions.get(cid)
+        left=right=None
+        if ix is not None:
+            for delta in range(1, min(int(window),2)+1):
+                for side, position in (('left',ix-delta),('right',ix+delta)):
+                    if not (0<=position<len(corpus)):
+                        continue
+                    other=corpus[position]
+                    if other.metadata.get('source')!=anchor.metadata.get('source'):
+                        continue
+                    if other.metadata.get('page',0)!=anchor.metadata.get('page',0):
+                        continue
+                    if abs(int(other.metadata.get('part_index',-999))-int(anchor.metadata.get('part_index',0)))!=delta:
+                        continue
+                    if side=='left' and left is None: left=other
+                    if side=='right' and right is None: right=other
+        parent=combine_parent_passage(anchor,left,right,limit=min(630,max(350,max_chars//3)))
+        if len(parent.page_content)>remaining:
+            if len(anchor.page_content)>remaining:
+                continue
+            parent=anchor
+        output.append(parent)
+        remaining-=len(parent.page_content)
+        seen_anchors.add(cid)
+        if parent is not anchor and parent.metadata.get('parent_recovered'):
+            for d in (left,right):
+                if d is not None and d.page_content.strip() in parent.page_content:
+                    seen_anchors.add(str(d.metadata.get('chunk_id','')))
+        if len(output)>=max_passages or remaining<80:
+            break
+    return pack_evidence(output,budget=max_chars,max_docs=max_passages,same_source_cap=4)

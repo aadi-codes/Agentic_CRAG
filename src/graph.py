@@ -1,4 +1,5 @@
 import operator
+import re
 import sys
 from pathlib import Path
 from typing import Annotated, List, TypedDict
@@ -48,6 +49,10 @@ class GraphState(TypedDict):
     retention_rescue: bool
     lightweight_verification: dict
     grader_error: str
+    web_provider: str
+    web_result_state: str
+    web_hit_count: int
+    web_error_count: int
     execution_trace: Annotated[List[str], operator.add]
 
 
@@ -66,6 +71,12 @@ def decide_to_generate(state: GraphState) -> str:
             and state.get('refined_query','').casefold()!=state.get('question','').casefold()
             and state.get('refined_query')):
         return 'rewrite_query'
+    if scope=='project':
+        # External sources can provide clearly requested general background,
+        # never replace missing project-specific configuration/evidence.
+        q=(state.get('original_question') or state.get('question') or '').casefold()
+        needs_background=bool(re.search(r'\b(in general|general background|best practices|compare|comparison|versus|vs\.?|industry standard)\b',q))
+        return 'web_search' if needs_background and not state.get('web_searched') else 'generate'
     if not state.get('web_searched'):
         return 'web_search'
     return 'generate'
@@ -74,7 +85,9 @@ def decide_to_generate(state: GraphState) -> str:
 def decide_after_refinement(state: GraphState) -> str:
     if state.get('refinement_changed'):
         return 'retrieve'
-    if state.get('query_scope')!='private' and not state.get('web_searched'):
+    q=(state.get('original_question') or state.get('question') or '').casefold()
+    wants_background=bool(re.search(r'\b(in general|general background|best practices|compare|comparison|versus|vs\.?|industry standard)\b',q))
+    if (state.get('query_scope')=='public' or wants_background) and not state.get('web_searched'):
         return 'web_search'
     return 'generate'
 
