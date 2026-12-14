@@ -46,6 +46,7 @@ class GraphState(TypedDict):
     refinement_changed: bool
     stage_ms: dict
     grader_degraded: bool
+    grader_escalated: bool
     retention_rescue: bool
     lightweight_verification: dict
     grader_error: str

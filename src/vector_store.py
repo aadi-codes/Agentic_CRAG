@@ -25,13 +25,13 @@ CORPUS_PROFILE = os.getenv('CRAG_CORPUS', 'quality')
 if CORPUS_PROFILE not in ('quality', 'original'):
     raise ValueError('CRAG_CORPUS must be quality or original')
 DATA_DIR = str(ROOT / ('data_v5' if CORPUS_PROFILE == 'quality' else 'data'))
-CHUNK_SIZE = int(os.getenv('CRAG_CHUNK_SIZE','250'))
-CHUNK_OVERLAP = int(os.getenv('CRAG_CHUNK_OVERLAP','25'))
+CHUNK_SIZE = int(os.getenv('CRAG_CHUNK_SIZE','500'))
+CHUNK_OVERLAP = int(os.getenv('CRAG_CHUNK_OVERLAP','50'))
 if CHUNK_SIZE < 80 or not 0 <= CHUNK_OVERLAP < CHUNK_SIZE:
     raise ValueError('Require CRAG_CHUNK_SIZE>=80 and 0<=CRAG_CHUNK_OVERLAP<CRAG_CHUNK_SIZE')
 VECTOR_DB_DIR = str(ROOT / f'vector_db_{CORPUS_PROFILE}_c{CHUNK_SIZE}_o{CHUNK_OVERLAP}')
 RERANK_MODEL = 'cross-encoder/ms-marco-MiniLM-L6-v2'
-LOCAL_K = int(os.getenv("CRAG_MODERATE_K", "6"))
+LOCAL_K = int(os.getenv("CRAG_BASELINE_K", "4"))
 CANDIDATE_K = max(12, int(os.getenv("CRAG_CANDIDATE_K", "24")))
 
 _retriever_instance = None
@@ -107,7 +107,7 @@ def ingest_documents():
 
 
 def get_retriever():
-    """Return an equal-budget dense baseline retriever (default top-6 at 250 characters)."""
+    """Dense baseline (default top-4 at 500 characters). Report context size for fairness."""
     global _retriever_instance
     if _retriever_instance is None:
         embeddings = get_embeddings()
@@ -211,7 +211,7 @@ def neighbor_context(kept, max_chars=2200, window=1):
 
 
 def parent_passages(anchors, max_chars=2200, window=1, max_passages=6):
-    """Expand top-ranked 250-character hits into bounded parent evidence.
+    """Expand top-ranked chunk hits into bounded parent evidence.
 
     Source/page boundaries are mandatory. No unrelated document can be joined.
     Avoids duplicating already covered anchors; selected evidence remains intact.

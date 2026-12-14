@@ -25,7 +25,7 @@ RESULT_ROOT = ROOT / 'evaluation_result'
 LATEST = RESULT_ROOT / 'latest.json'
 load_dotenv(ROOT / '.env')
 DATASET = ROOT / 'test_queries.json'
-VERSION = '100-query-v6.2-accuracy-first'
+VERSION = '100-query-v6.3-recovery-first'
 HYBRID_BASELINE = os.getenv('CRAG_HYBRID_BASELINE','0') == '1'
 CORPUS_PROFILE = os.getenv('CRAG_CORPUS', 'quality')
 CORPUS_DIR = ROOT / ('data_v5' if CORPUS_PROFILE == 'quality' else 'data')
@@ -82,11 +82,11 @@ def fingerprint():
     h.update(json.dumps(runtime_info(), sort_keys=True).encode())
     for key, default in [('CRAG_CORPUS','quality'),('CRAG_LOCAL_GRADER_MODEL','Qwen/Qwen2.5-3B-Instruct'),('CRAG_LOCAL_DEVICE','auto'),('CRAG_HYBRID_BASELINE','0'),('CRAG_GRADER_MAX_TOKENS','128')]:
         h.update(f'{key}={os.getenv(key, default)}'.encode())
-    for key,default in [('CRAG_CHUNK_SIZE','250'),('CRAG_CHUNK_OVERLAP','25'),
-        ('CRAG_SIMPLE_K','6'),('CRAG_MODERATE_K','6'),('CRAG_COMPLEX_K','8'),
-        ('CRAG_CANDIDATE_K','24'),('CRAG_NEIGHBOR_WINDOW','1'),('CRAG_ALLOW_WEB','1'),
-        ('CRAG_MAX_CONTEXT_CHARS','2200'),('CRAG_GRADER_ATTEMPTS','2'),
-        ('CRAG_WEB_K','4'),('CRAG_PROTECT_TOP_EVIDENCE','1'),('CRAG_MAX_PARENT_PASSAGES','5'),('CRAG_GENERATION_MAX_TOKENS','768'),('CRAG_VERIFY_MAX_TOKENS','320'),('CRAG_WEB_PROVIDER','auto')]:
+    for key,default in [('CRAG_CHUNK_SIZE','500'),('CRAG_CHUNK_OVERLAP','50'),
+        ('CRAG_SIMPLE_K','4'),('CRAG_MODERATE_K','5'),('CRAG_COMPLEX_K','6'),
+        ('CRAG_CANDIDATE_K','24'),('CRAG_NEIGHBOR_WINDOW','0'),('CRAG_ALLOW_WEB','1'),
+        ('CRAG_MAX_CONTEXT_CHARS','2800'),('CRAG_GRADER_ATTEMPTS','2'),
+        ('CRAG_WEB_K','4'),('CRAG_PROTECT_TOP_EVIDENCE','1'),('CRAG_MAX_PARENT_PASSAGES','5'),('CRAG_GENERATION_MAX_TOKENS','768'),('CRAG_VERIFY_MAX_TOKENS','320'),('CRAG_WEB_PROVIDER','auto'),('CRAG_PROTECT_TOP_N','2'),('CRAG_GRADED_MAX_KEEP','5'),('CRAG_BASELINE_K','4'),('CRAG_GRADER_ESCALATION','project_only'),('CRAG_WEB_RERANK','1'),('CRAG_WEB_MIN_SCORE','-4.0')]:
         h.update(f'{key}={os.getenv(key,default)}'.encode())
     return h.hexdigest()
 
@@ -147,8 +147,8 @@ def new_run(cases=None):
     atomic_json(run / 'test_queries.json', cases)
     atomic_json(run / 'run_metadata.json', {'version': VERSION, 'fingerprint': fingerprint(),
         'created_utc': datetime.now(timezone.utc).isoformat(), 'target_count': len(cases), 'query_ids': [c['id'] for c in cases], 'mode': 'full' if len(cases) == len(load_cases()) else 'quick', 'judge_model': os.getenv('BENCHMARK_JUDGE_MODEL', 'openai/gpt-oss-20b'),
-        'initial_local_k': 'adaptive: '+','.join(os.getenv(x,v) for x,v in [('CRAG_SIMPLE_K','6'),('CRAG_MODERATE_K','6'),('CRAG_COMPLEX_K','8')]), 'retry_local_k': 'same', 'chunk_size': int(os.getenv('CRAG_CHUNK_SIZE','250')), 'chunk_overlap':int(os.getenv('CRAG_CHUNK_OVERLAP','25')), 'neighbor_window':int(os.getenv('CRAG_NEIGHBOR_WINDOW','1')), 'corpus_profile': CORPUS_PROFILE, 'local_grader': os.getenv('CRAG_LOCAL_GRADER_MODEL','Qwen/Qwen2.5-3B-Instruct'), 'reranker': 'cross-encoder/ms-marco-MiniLM-L6-v2', 'candidate_pool': int(os.getenv('CRAG_CANDIDATE_K','24')), 'max_rewrites': 1, 'refinement_model': 'local Qwen within grader call', 'web_backend': 'DDGS auto / lightweight screening', 'hybrid_baseline': HYBRID_BASELINE,
-        'generation_model': 'openai/gpt-oss-20b', 'runtime': runtime_info()})
+        'initial_local_k': 'adaptive: '+','.join(os.getenv(x,v) for x,v in [('CRAG_SIMPLE_K','4'),('CRAG_MODERATE_K','5'),('CRAG_COMPLEX_K','6')]), 'retry_local_k': 'same', 'chunk_size': int(os.getenv('CRAG_CHUNK_SIZE','500')), 'chunk_overlap':int(os.getenv('CRAG_CHUNK_OVERLAP','50')), 'neighbor_window':int(os.getenv('CRAG_NEIGHBOR_WINDOW','0')), 'corpus_profile': CORPUS_PROFILE, 'local_grader': os.getenv('CRAG_LOCAL_GRADER_MODEL','Qwen/Qwen2.5-3B-Instruct'), 'reranker': 'cross-encoder/ms-marco-MiniLM-L6-v2', 'candidate_pool': int(os.getenv('CRAG_CANDIDATE_K','24')), 'max_rewrites': 1, 'refinement_model': 'local Qwen within grader call', 'web_backend': 'DDGS auto / lightweight screening', 'hybrid_baseline': HYBRID_BASELINE,
+        'grader_escalation':os.getenv('CRAG_GRADER_ESCALATION','project_only'), 'web_rerank':os.getenv('CRAG_WEB_RERANK','1'), 'web_min_score':os.getenv('CRAG_WEB_MIN_SCORE','-4.0'), 'generation_model': 'openai/gpt-oss-20b', 'runtime': runtime_info()})
     save_results([], run)
     atomic_json(run / 'benchmark_errors.json', {})
     atomic_json(LATEST, {'run': run.name})
@@ -311,7 +311,7 @@ def run_single_comparison(tc):
         'crag_status': status, 'query_scope': crag.get('query_scope', 'uncertain'), 'crag_latency_ms': latency, 'crag_answer': crag.get('generation', ''),
         'crag_sources': sources(docs), 'crag_trace': crag.get('execution_trace', []), 'crag_pass': cpass,
         'route_match': route_match,
-        'grader_degraded':bool(crag.get('grader_degraded',False)), 'retention_rescue':bool(crag.get('retention_rescue',False)),
+        'grader_degraded':bool(crag.get('grader_degraded',False)), 'grader_escalated':bool(crag.get('grader_escalated',False)), 'retention_rescue':bool(crag.get('retention_rescue',False)),
         'lightweight_verification':crag.get('lightweight_verification',{}),
         'crag_complexity': crag.get('query_complexity','unknown'),
         'crag_stage_ms': crag.get('stage_ms',{}),
@@ -343,6 +343,7 @@ def summarize(rows):
         crag_gold_hit=rate([r for r in rows if r.get('crag_gold_hit') is not None], 'crag_gold_hit'),
         crag_final_gold_hit=rate([r for r in rows if r.get('crag_final_gold_hit') is not None], 'crag_final_gold_hit'),
         grader_degraded=sum(bool(r.get('grader_degraded')) for r in rows),
+        grader_escalated=sum(bool(r.get('grader_escalated')) for r in rows),
         retention_rescues=sum(bool(r.get('retention_rescue')) for r in rows),
         web_count=sum(bool(r.get('web_searched')) for r in rows),
         web_evidence_count=sum(bool(r.get('web_hit_count')) for r in rows),
@@ -365,7 +366,7 @@ def export_results(rows, target_count, run):
     fields = ['id','category','query','reference_answer','naive_latency_ms','naive_chunks_used','naive_pass',
         'crag_route','crag_raw_chunks','crag_kept_chunks','crag_pruned_chunks','crag_final_chunks','crag_status','query_scope',
         'crag_latency_ms','crag_pass','route_match','was_rewritten','web_searched','naive_answer','crag_answer',
-        'crag_complexity','grader_degraded','retention_rescue','crag_final_gold_hit','lightweight_verification','naive_gold_hit','crag_gold_hit','crag_stage_ms','naive_cloud_usage','crag_cloud_usage','hybrid_pass','hybrid_latency_ms','hybrid_gold_hit','hybrid_answer']
+        'crag_complexity','grader_degraded','grader_escalated','retention_rescue','crag_final_gold_hit','lightweight_verification','naive_gold_hit','crag_gold_hit','crag_stage_ms','naive_cloud_usage','crag_cloud_usage','hybrid_pass','hybrid_latency_ms','hybrid_gold_hit','hybrid_answer']
     with (run/'benchmark_results.csv').open('w',newline='',encoding='utf-8-sig') as f:
         w=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore'); w.writeheader(); w.writerows(rows)
     n=len(rows)
@@ -381,6 +382,7 @@ def export_results(rows, target_count, run):
         f'| Gold source retained in final evidence | N/A | {pct(stats["crag_final_gold_hit"])} |',
         f'| Web fallback used | N/A | {stats["web_count"]}/{len(rows)} |',
         f'| Qwen grading degraded | N/A | {stats["grader_degraded"]}/{len(rows)} |',
+        f'| Selective cloud grading used | N/A | {stats["grader_escalated"]}/{len(rows)} |',
         f'| Strong lexical evidence rescue | N/A | {stats["retention_rescues"]}/{len(rows)} |',
         f'| Measured generation+verification cloud calls/query | N/A | {stats["crag_calls_per_query"]} |',
         f'| Measured generation+verification cloud tokens/query | N/A | {stats["crag_cloud_tokens_per_query"]} |',
@@ -430,7 +432,7 @@ def run_benchmark(resume=False, delay=2.0, progress=None, limit=None):
     else:
         run = new_run(cases)
         rows = []
-    print(f'V6.2 benchmark: {len(cases)} queries; results: {run}', flush=True)
+    print(f'V6.3 benchmark: {len(cases)} queries; results: {run}', flush=True)
     if ingest_documents() is None:
         raise RuntimeError('No valid documents to index.')
     get_retriever()

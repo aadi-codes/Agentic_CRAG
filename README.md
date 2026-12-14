@@ -1,135 +1,137 @@
-# agentic_crag — V6.2 Accuracy & Latency Edition
+# agentic_crag — V6.3 Recovery-First Research Build
 
-**Experimental** six-node Corrective RAG: dense+BM25 candidate search, local cross-encoder reranking, Qwen2.5-3B grading, limited correction, bounded public-web search, Groq generation and answer verification. **This version has passed offline tests, not an end-to-end benchmark.** Do not claim an accuracy improvement until the live 20/100-query comparisons confirm it.
+An experimental **six-node Corrective Retrieval-Augmented Generation (CRAG)** system. It combines local dense+BM25 retrieval, cross-encoder reranking, Qwen2.5-3B relevance grading, optional selective Groq-based grading when uncertain, bounded corrective retrieval, public-web fallback, grounded answer generation, and verification. It compares against Linear RAG using the **unchanged 100-query test suite**.
 
-## 1. Why V6.2?
+> **Status:** Source-code and offline-test verified; **not yet validated with an end-to-end Colab benchmark**. Do not claim accuracy/latency gains without a live paired comparison. The previous 40-query V4 run and current 20-query subset use different evaluation sets and different corpora; headline percentages are not directly comparable.
 
-V6.1 completed 20/20 queries with Linear RAG **17/20 (85%)** and CRAG **12/20 (60%)**. Five web-category questions were failed by CRAG. Individual cases showed good evidence sometimes rejected by Qwen, weak snippets from DDGS, and the verifier accepting wrong named components. Those are separate failure modes, so V6.2 addresses them without changing the **original 100 questions** or corpus.
+## What changed from V6.2?
 
-### Changes in V6.2
+| Component | V6.2 | V6.3 default |
+|---|---|---|
+| Chunk size / overlap | 250 / 25 characters | **500 / 50 characters** |
+| Hybrid retrieval | 6 / 6 / 8 by complexity | **4 / 5 / 6** by complexity |
+| Dense-only baseline | 6 chunks | **4 chunks** (context size recorded) |
+| Selected passages | Qwen selection + best reranked | **Qwen selection + top two reranked**; no source-label leakage |
+| Context limit | 2,200 chars | **2,800 chars** |
+| Adjacent-chunk reconstruction | On | Off by default for 500-char chunks; optional for fine chunks |
+| Grading | Qwen 3B | Qwen 3B + **optional selective Groq grading of uncertain project evidence** |
+| Web screening | Keyword overlap | Keyword overlap + **optional local cross-encoder** screening |
+| Answer verification | Full cloud verifier | Full cloud verifier with a stronger completeness/refusal check |
+| Cloud-token limits | Bounded | Still bounded; optional escalation costs extra tokens only on uncertain cases |
 
-- **Keep top-ranked evidence:** Alongside Qwen's accepted chunks, retain the cross-encoder's best hit even if Qwen rejects it. A rescued hit is marked *partial*, not proof of sufficiency. This can introduce extra noise, so it must be evaluated for accuracy as well as source-retention recall.
-- **Child → parent reconstruction:** Index 250-character children (25 overlap); retrieve six by default; rebuild short contextual passages from neighbors in the same source/page before generation, with a **2200-character context budget**. The original retrieved evidence remains available. Compare against 500/3 and child-only modes.
-- **Better web acquisition:** Removed the disabled `bing` backend; DDGS tries supported backends. Optional `TAVILY_API_KEY` uses an API search service first for greater stability. Search failures and empty results are distinguished and recorded. Web snippets remain **unverified**.
-- **Project-source policy:** Public factual queries can use web when local evidence is insufficient; project-specific facts must come from local project documents. Web background can supplement project explanations only when explicitly requested (comparison, general background, best practices).
-- **Shorter prompts and bounded output:** Qwen returns compact JSON (128 tokens by default), Groq generation is limited to 768 output tokens, verifier to 320. Prompt templates emphasize exact names, terms and numeric values, while retaining citations and full semantic verification.
-- **Verification:** All answers still receive the full LLM verifier; lightweight citation/numeral checks remain **shadow-only** (not a basis to skip verification). Repairs are bounded to one, and malformed citations such as `[ S 1 ]` are normalized.
-- **Privacy + reliability:** Never print API keys; stored benchmark tracebacks redact keys. Malformed grader replies use a clearly flagged fallback. Per-query errors stay **unscored** and can be resumed; 429 quota errors terminate cleanly.
-- **Research hygiene:** Keep V6.1 as the baseline. Changing code, indexing configuration, optional Tavily availability, or the judge changes the run fingerprint. Optional hybrid-only baseline is available via `--hybrid-baseline` but increases API usage.
+**Important:** The web semantic-relevance score is an uncalibrated cross-encoder logit, **not** a trustworthiness or factual-accuracy score. Web excerpts remain unverified. A fully grounded answer may still miss the expected reference answer; the benchmark reports this separately. No benchmark answers are used by the retrieval or grading code.
 
-## 2. Google Colab — clean notebook, one cell per step
+## Google Colab setup (new notebook, separate cells)
 
-**1.** Runtime → Change runtime type → T4 GPU. Clone your own repository branch after uploading V6.2. For public repositories:
+1. In Colab choose **Runtime → Change runtime type → T4 GPU**. Open a new notebook.
+2. Upload this ZIP's `agentic_crag` folder to a **new Git branch**, for example `v6.3-recovery`. Preserve V4 and V6.2 as separate branches. Clone the repository into Colab (`YOUR_USERNAME` is a placeholder):
 
 ```python
-!git clone --branch v6.2-accuracy https://github.com/YOUR_USERNAME/agentic_crag.git /content/agentic_crag
+!git clone --branch v6.3-recovery https://github.com/YOUR_USERNAME/agentic_crag.git /content/agentic_crag
 %cd /content/agentic_crag
 ```
 
-For private repositories, use authenticated GitHub cloning through a read-only GitHub token kept in Colab Secrets (not embedded in notebook code).
+For a *private* repository, clone using the authenticated GitHub process in your existing notebook; do not write access tokens into a notebook or URL.
 
-**2.** Install in Colab's runtime, not in your laptop's global Python installation:
+3. Install dependencies (Colab provides an isolated runtime; no Windows venv required):
 
 ```python
 %pip install -r /content/agentic_crag/requirements.txt
 ```
 
-**3.** In Colab's Secrets sidebar, create `GROQ_API_KEY` and grant notebook access. **Optional:** `TAVILY_API_KEY` is recommended when benchmarking public web fallback. They are independent providers and each may have usage limits. Set them without printing their values:
+4. Add `GROQ_API_KEY` in **Colab → Secrets** and allow notebook access. An optional `TAVILY_API_KEY` improves web availability when available; DDGS is used otherwise. Do not print or share keys:
 
 ```python
 from google.colab import userdata
 import os, torch
 os.environ['GROQ_API_KEY'] = userdata.get('GROQ_API_KEY').strip()
+os.environ['CRAG_LOCAL_DEVICE'] = 'cuda'
+os.environ['CRAG_CORPUS'] = 'quality'
 try:
     os.environ['TAVILY_API_KEY'] = userdata.get('TAVILY_API_KEY').strip()
 except Exception:
-    pass  # DDGS works without a Tavily key, but web results may be unreliable.
-os.environ['CRAG_LOCAL_DEVICE'] = 'cuda'
-os.environ['CRAG_CORPUS'] = 'quality'
-print('CUDA available:', torch.cuda.is_available())
+    pass
+print('GPU available:',torch.cuda.is_available())
 ```
 
-**4.** Verify first:
+5. The default 500/50 configuration is built in; no need to set any extra variables. If you want predictable experiments, use the `.env.example` values as your settings; **set environment variables before starting each Python command**. **Model weights** download to `./.model_cache/huggingface` by default. Generated ChromaDB files go into `./vector_db_quality_c500_o50`.
+
+6. Verify model and indexing (initial model downloads may be large):
 
 ```python
 !python /content/agentic_crag/verify.py
 ```
 
-**5.** Quick evaluation (20 queries):
+7. **First 20-query benchmark:**
 
 ```python
-!python /content/agentic_crag/evaluate.py --limit 20
+!python /content/agentic_crag/evaluate.py --limit 20 --delay 4
 ```
 
-If Groq rate limits interrupt it, fix the quota/key without changing code/configuration, then:
+8. **Resume** an interrupted 20-query run without changing the source, dataset or any experiment setting (rotating only the API key is fine):
 
 ```python
-!python /content/agentic_crag/evaluate.py --limit 20 --resume
+!python /content/agentic_crag/evaluate.py --limit 20 --resume --delay 4
 ```
 
-**6.** Full evaluation (100 queries), separate run:
+9. **After inspecting the 20-query outputs**, run the entire 100-query evaluation as a new benchmark:
 
 ```python
-!python /content/agentic_crag/evaluate.py
+!python /content/agentic_crag/evaluate.py --delay 4
 ```
 
-Resume with `!python /content/agentic_crag/evaluate.py --resume` if interrupted. Do not run the 20- and 100-query benchmarks simultaneously.
+Resume full: `!python /content/agentic_crag/evaluate.py --resume --delay 4`.
 
-**7.** Download results to your laptop:
+If your existing folder in Colab is **`/content/Agentic_CRAG`**, simply replace the folder path in all commands; the actual repository folder and ZIP root remain `agentic_crag`.
+
+### Save results directly to your laptop
 
 ```python
 from google.colab import files
 import shutil
-z = shutil.make_archive('/content/agentic_crag_V62_Results', 'zip', '/content/agentic_crag/evaluation_result')
-files.download(z)
+archive = shutil.make_archive('/content/agentic_crag_V6_3_results', 'zip',
+                              '/content/agentic_crag/evaluation_result')
+files.download(archive)
 ```
 
-The `evaluation_result` folder is inside `/content`, so it is **temporary** until you download it or save it to Google Drive.
+Colab's `/content` is temporary. Download results before its runtime is reset, or link `evaluation_result` to Google Drive first.
 
-## 3. Laptop / Windows
+## Accuracy/latency experimentation
 
-```cmd
-cd /d D:\agentic_crag
-python -m venv .venv
-.venv\Scripts\activate
-python -m pip install -r requirements.txt
-copy .env.example .env
-notepad .env
-python verify.py
-python evaluate.py --limit 20
-python evaluate.py
+**V6.3 default** prioritizes answer quality and selectively escalates to Groq only for uncertain **project-specific** evidence. It does not use the cloud grader on private questions. Since V4 performed all grading on Groq, this setting lets us compare local-only grading with limited larger-model assistance.
+
+To disable **selective Groq grading**, in the Colab configuration cell BEFORE running `evaluate.py`:
+
+```python
+os.environ['CRAG_GRADER_ESCALATION'] = 'off'
 ```
 
-Python 3.11 or 3.12 recommended locally; on NVIDIA hardware install appropriate CUDA-enabled PyTorch. New devices should recreate `.venv`. Hugging Face model weights are cached in project `.model_cache/huggingface/` by default. Groq GPT-OSS-20B is hosted remotely and does not download.
+To use Groq grading also for uncertain public queries (higher API usage): `os.environ['CRAG_GRADER_ESCALATION']='all'`.
 
-## 4. Controlled experiments
+To test **fine-grained 250/25** as an independent ablation, set these before running a new Python process, and do **not** resume results generated with different parameters:
 
-Change environment variables **before launching Python**; new settings create different index directories and fingerprints.
-
-| Experiment | `CRAG_CHUNK_SIZE` | `CRAG_CHUNK_OVERLAP` | `CRAG_SIMPLE_K` / `CRAG_MODERATE_K` / `CRAG_COMPLEX_K` | `CRAG_NEIGHBOR_WINDOW` |
-|---|---:|---:|---|---:|
-| A — coarse | 500 | 50 | 3 / 3 / 3 | 0 |
-| B — fine only | 250 | 25 | 6 / 6 / 6 | 0 |
-| C — fine + parent | 250 | 25 | 6 / 6 / 6 | 1 |
-| D — adaptive (default) | 250 | 25 | 6 / 6 / 8 | 1 |
-
-For a valid comparison, hold query IDs, corpus, generator, judge, hardware and provider conditions fixed. The 20-query smoke set is small and not balanced; run 100 queries only after the infrastructure is healthy. Manually review disagreement cases since the same GPT-OSS-20B family supplies generation and automatic judgement.
-
-## 5. Quick configuration
-
-See `.env.example`. Notable optional variables: `CRAG_WEB_PROVIDER=auto|ddgs|tavily`, `CRAG_WEB_K=4`, `CRAG_WEB_TIMEOUT=10`, `CRAG_PROTECT_TOP_EVIDENCE=1`, `CRAG_GRADED_MAX_KEEP=6`, `CRAG_MAX_PARENT_PASSAGES=5`, `CRAG_MAX_CONTEXT_CHARS=2200`, `CRAG_GRADER_MAX_TOKENS=128`, `CRAG_GENERATION_MAX_TOKENS=768`, `CRAG_VERIFY_MAX_TOKENS=320`, `CRAG_VERBOSE=0`. CLI supports `--limit 20`, `--resume`, `--delay 5` and optional `--hybrid-baseline`.
-
-## 6. Local offline tests
-
-```bash
-python -m unittest discover -s tests -v
+```python
+os.environ.update({
+    'CRAG_CHUNK_SIZE':'250', 'CRAG_CHUNK_OVERLAP':'25',
+    'CRAG_SIMPLE_K':'6', 'CRAG_MODERATE_K':'6', 'CRAG_COMPLEX_K':'8',
+    'CRAG_BASELINE_K':'6', 'CRAG_NEIGHBOR_WINDOW':'1',
+    'CRAG_MAX_CONTEXT_CHARS':'2200'
+})
 ```
 
-These tests mock web, LLM and retrieval infrastructure. A green test run **does not prove** that live search, GPUs, Groq quota, model outputs, or benchmark accuracy will work in Colab.
+Run `!python /content/agentic_crag/evaluate.py --limit 20 --delay 4` for a separate result folder. Compare *the same 20 queries*, corpus, judge, model, runtime, and web-provider conditions. Record actual context characters, calls, cloud tokens, passage/source hits, mean and tail latency, correctness, and groundedness. Please consider an independent judge and manual review for disagreements. **Never put gold answer labels or test answers into runtime retrieval rules.**
 
-## Security and reproducibility
+For a cheaper accuracy diagnostic, use `CRAG_WEB_RERANK=0` to disable the local semantic web filter (no API cost either way), or configure `CRAG_WEB_MIN_SCORE` carefully (default `-4.0` is a hypothesis, not a calibrated value). If web search is unavailable, report the failure; do not replace it with fabricated web evidence.
 
-- `.gitignore` excludes `.env`, caches, Chroma indexes, run data and model weights.
-- Do **not** publish real API keys in code, screenshots or raw tracebacks. Rotate any previously exposed key.
-- Never rewrite the benchmark's answer labels or add its gold answers to the corpus merely to increase accuracy.
-- Distinguish *retrieval hit* from *evidence retained* and *answer correctness* from *source grounding*.
+## Reproducibility and technical notes
+
+- The six LangGraph nodes remain `retrieve`, `grade_docs`, `rewrite_query`, `web_search`, `generate`, and `check_hallucination`.
+- Qwen grading preserves partial evidence; it is not a ground-truth oracle. Two high-ranked candidates are retained as extra candidate context, not automatically treated as true.
+- Optional cloud-grader escalation requires one additional Groq request on uncertain project-specific questions, capped to one attempt per query; its occurrence is recorded as `grader_escalated`.
+- Full outbound semantic verification remains enabled for all generated answers; lightweight checks are recorded as **shadow diagnostics**, not trusted for skipping verification.
+- Public web search is allowed for insufficient *public* facts. Web sources cannot establish missing project-specific configurations. Private exact-data requests must not be forwarded to web or model APIs.
+- `evaluation_result` contains per-query rows, model traces, provider health, cloud usage metadata (benchmark judge tokens excluded), and a unique configuration fingerprint for resume safety.
+- Old V4 benchmark: 33/40 (82.5%) CRAG vs 31/40 (77.5%) Linear, **40 different questions and original corpus**. Latest prior V6.2 repeated run: 14/20 (70%) CRAG vs 17/20 (85%) Linear, on the 20-query subset and `quality` corpus. **Not a causal paired comparison.**
+- Verified offline with `python -m unittest discover -s tests -v`; do not claim that passing offline tests proves better answer quality.
+
+For the detailed design, testing hypotheses and preexisting results see `research/V63_DIAGNOSIS_AND_EXPERIMENTS.md`.

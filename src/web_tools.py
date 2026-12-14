@@ -118,3 +118,20 @@ def search_public_evidence(question, limit=4, timeout=10):
     docs=clean_snippets(question,raw,limit=limit)
     return docs, {'provider':provider, 'raw_count':len(raw), 'kept_count':len(docs),
                   'errors':errors, 'state':'ok' if docs else ('error' if errors else 'empty')}
+
+
+def rerank_public_snippets(question, docs, scorer, *, min_score=-4.0, limit=4):
+    """Optional LOCAL cross-encoder scoring of public search snippets.
+
+    A relevant query/snippet pair is more than a keyword match. Logit cutoff
+    is experimental and adjustable; do not interpret it as a calibrated
+    probability or trustworthiness assessment. Source remains unverified.
+    """
+    if not docs:
+        return []
+    pairs=[(question,d.page_content[:1100]) for d in docs]
+    values=scorer(pairs)
+    if len(values)!=len(docs):
+        raise ValueError('Reranker returned wrong score count')
+    ranked=sorted(zip(docs,values),key=lambda ds:-float(ds[1]))
+    return [d for d,v in ranked if float(v)>=float(min_score)][:limit]
