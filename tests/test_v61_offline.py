@@ -17,15 +17,15 @@ from src.adaptive import classify_query, asks_for_secret, meaningful_rewrite, ke
 class AdaptiveTests(unittest.TestCase):
     def test_simple(self):
         p = classify_query('What is ChromaDB?')
-        self.assertEqual((p.complexity, p.local_k, p.allow_refinement), ('simple',4,False))
+        self.assertEqual((p.complexity, p.local_k, p.allow_refinement), ('simple',6,False))
 
     def test_complex(self):
         p = classify_query('Compare Linear RAG versus CRAG and explain the trade-offs in accuracy and latency.')
-        self.assertEqual((p.complexity,p.local_k),('complex',6))
+        self.assertEqual((p.complexity,p.local_k),('complex',8))
 
     def test_moderate(self):
         p = classify_query('Describe the sequence of retrieval and verification operations in the architecture overview, including their purpose.')
-        self.assertIn(p.local_k, (4,5,6))
+        self.assertIn(p.local_k, (6,7,8))
 
     def test_sensitive(self):
         self.assertTrue(asks_for_secret('Give the exact confidential salary of Employee Z-123'))

@@ -18,6 +18,7 @@ from langchain_chroma import Chroma
 
 from src.models import get_embeddings, CACHE_DIR
 from src.retrieval_rank import bm25_rank, fuse_rankings
+from src.query_expansion import lexical_query
 from functools import lru_cache
 from langchain_core.documents import Document
 
@@ -29,10 +30,11 @@ CHUNK_SIZE = int(os.getenv('CRAG_CHUNK_SIZE','500'))
 CHUNK_OVERLAP = int(os.getenv('CRAG_CHUNK_OVERLAP','50'))
 if CHUNK_SIZE < 80 or not 0 <= CHUNK_OVERLAP < CHUNK_SIZE:
     raise ValueError('Require CRAG_CHUNK_SIZE>=80 and 0<=CRAG_CHUNK_OVERLAP<CRAG_CHUNK_SIZE')
-VECTOR_DB_DIR = str(ROOT / f'vector_db_{CORPUS_PROFILE}_c{CHUNK_SIZE}_o{CHUNK_OVERLAP}')
+CONTEXTUAL_INDEX = os.getenv('CRAG_CONTEXTUAL_INDEX','1') == '1'
+VECTOR_DB_DIR = str(ROOT / f'vector_db_{CORPUS_PROFILE}_c{CHUNK_SIZE}_o{CHUNK_OVERLAP}_ctx{int(CONTEXTUAL_INDEX)}')
 RERANK_MODEL = 'cross-encoder/ms-marco-MiniLM-L6-v2'
 LOCAL_K = int(os.getenv("CRAG_BASELINE_K", "4"))
-CANDIDATE_K = max(12, int(os.getenv("CRAG_CANDIDATE_K", "24")))
+CANDIDATE_K = max(12, int(os.getenv("CRAG_CANDIDATE_K", "32")))
 
 _retriever_instance = None
 _hybrid_index = None
@@ -69,6 +71,10 @@ def ingest_documents():
             for doc in loaded:
                 doc.metadata["source"] = file_path.name
                 doc.metadata["source_type"] = "local"
+                # Cheap, source-aware contextual retrieval: title is factual text
+                # from this document, not an LLM-generated pseudo-summary.
+                heading = next((line.strip() for line in doc.page_content.splitlines() if line.strip()), file_path.stem)
+                doc.metadata["source_title"] = heading[:130]
             documents.extend(loaded)
         except Exception as e:
             print(f"⚠️ Skipped {file_path.name}: {e}")
@@ -87,6 +93,13 @@ def ingest_documents():
         chunk.metadata['part_index'] = counters.get(key, 0)
         counters[key] = counters.get(key, 0) + 1
         chunk.metadata['chunk_size'] = CHUNK_SIZE
+        if CONTEXTUAL_INDEX:
+            title = chunk.metadata.get('source_title', '')
+            # Prefix contextual title for dense/lexical indexing, without
+            # generating claims or changing the actual source documents.
+            prefix = f"Document section: {title}\n" if title else ''
+            if prefix and not chunk.page_content.startswith(prefix):
+                chunk.page_content = prefix + chunk.page_content
 
     embeddings = get_embeddings()
     vectorstore = Chroma(
@@ -143,22 +156,47 @@ def _get_hybrid_index():
 
 
 def retrieve_hybrid(question, k=LOCAL_K):
-    """Rank the same hybrid candidate pool and return an adaptive top-k."""
+    """Context-aware dense + dual lexical retrieval, RRF and rank-blended rerank.
+
+    No cloud/LLM calls. Do not use benchmark answers/sources for ranking.
+    Reranking is blended with lexical+dense fusion, avoiding the failure mode
+    where one mistaken cross-encoder score drops a rare exact identifier.
+    """
     store, docs = _get_hybrid_index()
     by_id = {d.metadata['chunk_id']: i for i,d in enumerate(docs)}
-    semantic = [by_id[d.metadata['chunk_id']] for d in store.similarity_search(question, k=min(CANDIDATE_K,len(docs))) ]
-    lexical = bm25_rank(question, [d.page_content for d in docs], CANDIDATE_K)
-    pool = fuse_rankings(semantic, lexical, limit=CANDIDATE_K)
+    semantic = [by_id[d.metadata['chunk_id']] for d in
+                store.similarity_search(question, k=min(CANDIDATE_K,len(docs)))]
+    contents = [d.page_content for d in docs]
+    lexical = bm25_rank(question, contents, CANDIDATE_K)
+    expanded = bm25_rank(lexical_query(question), contents, CANDIDATE_K)
+    pool = fuse_rankings(semantic, lexical, expanded, limit=CANDIDATE_K)
     if not pool:
         return []
-    scores = get_reranker().predict([(question, docs[i].page_content) for i in pool], show_progress_bar=False)
-    ordered = sorted(zip(pool, scores), key=lambda pair: -float(pair[1]))
+    scores = get_reranker().predict(
+        [(question, docs[i].page_content) for i in pool], show_progress_bar=False)
+    reranked = sorted(zip(pool, scores), key=lambda pair: -float(pair[1]))
+    rerank_pos = {idx:rank for rank,(idx,_) in enumerate(reranked)}
+    fused_pos = {idx:rank for rank,idx in enumerate(pool)}
+    weight = max(0.0, min(1.0,float(os.getenv('CRAG_RERANK_WEIGHT','0.75'))))
+    blended = sorted(pool, key=lambda idx: (weight*rerank_pos[idx] +
+                          (1-weight)*fused_pos[idx], rerank_pos[idx]))
+    # Bounded source diversity: avoid allowing one document to monopolize
+    # the entire evidence budget; retain up to three passages per source.
     result=[]
-    for rank, (idx,score) in enumerate(ordered[:max(1,min(int(k),CANDIDATE_K))]):
+    source_count={}
+    limit=max(1,min(int(k),CANDIDATE_K))
+    for idx in blended:
+        src=docs[idx].metadata.get('source','')
+        if source_count.get(src,0)>=3:
+            continue
         meta=dict(docs[idx].metadata)
-        meta['rerank_score']=float(score)
-        meta['retrieval_rank']=rank
+        meta['rerank_score']=float(dict(reranked)[idx])
+        meta['retrieval_rank']=len(result)
+        meta['rrf_rank']=fused_pos[idx]
         result.append(Document(page_content=docs[idx].page_content,metadata=meta))
+        source_count[src]=source_count.get(src,0)+1
+        if len(result)>=limit:
+            break
     return result
 
 
@@ -210,6 +248,27 @@ def neighbor_context(kept, max_chars=2200, window=1):
 
 
 
+def _short_source_document(anchor, max_chars=1800):
+    """Recover verbatim text of a small .txt source if it is an indexed source.
+
+    Never compose across file boundaries; large sources remain chunk/window based.
+    This uses ONLY the project corpus and has no access to benchmark answers.
+    """
+    filename = str(anchor.metadata.get('source',''))
+    if not filename.endswith('.txt') or filename != Path(filename).name:
+        return None
+    path = Path(DATA_DIR) / filename
+    if not path.is_file() or not 0 < path.stat().st_size <= max_chars*4:
+        return None
+    content=path.read_text(encoding='utf-8').strip()
+    if not (100 < len(content) <= max_chars):
+        return None
+    md=dict(anchor.metadata)
+    md['parent_recovered']=True
+    md['full_short_document']=True
+    return Document(page_content=content, metadata=md)
+
+
 def parent_passages(anchors, max_chars=2200, window=1, max_passages=6):
     """Expand top-ranked chunk hits into bounded parent evidence.
 
@@ -226,7 +285,21 @@ def parent_passages(anchors, max_chars=2200, window=1, max_passages=6):
     output=[]
     seen_anchors=set()
     remaining=max_chars
+    expanded_sources=set()
     for anchor in anchors:
+        source=anchor.metadata.get('source','')
+        if source in expanded_sources:
+            continue
+        if os.getenv('CRAG_SHORT_PARENT','1')=='1' and len(expanded_sources)<2:
+            complete=_short_source_document(anchor, max_chars=int(os.getenv('CRAG_SHORT_PARENT_MAX_CHARS','1800')))
+            if complete is not None and len(complete.page_content)<=remaining:
+                output.append(complete)
+                remaining-=len(complete.page_content)
+                expanded_sources.add(source)
+                seen_anchors.add(str(anchor.metadata.get('chunk_id','')))
+                if len(output)>=max_passages or remaining<80:
+                    break
+                continue
         cid=str(anchor.metadata.get('chunk_id', ''))
         if cid in seen_anchors:
             continue

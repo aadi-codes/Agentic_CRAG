@@ -25,7 +25,7 @@ RESULT_ROOT = ROOT / 'evaluation_result'
 LATEST = RESULT_ROOT / 'latest.json'
 load_dotenv(ROOT / '.env')
 DATASET = ROOT / 'test_queries.json'
-VERSION = '100-query-v6.3-recovery-first'
+VERSION = '100-query-v6.4-contextual-coverage'
 HYBRID_BASELINE = os.getenv('CRAG_HYBRID_BASELINE','0') == '1'
 CORPUS_PROFILE = os.getenv('CRAG_CORPUS', 'quality')
 CORPUS_DIR = ROOT / ('data_v5' if CORPUS_PROFILE == 'quality' else 'data')
@@ -83,10 +83,10 @@ def fingerprint():
     for key, default in [('CRAG_CORPUS','quality'),('CRAG_LOCAL_GRADER_MODEL','Qwen/Qwen2.5-3B-Instruct'),('CRAG_LOCAL_DEVICE','auto'),('CRAG_HYBRID_BASELINE','0'),('CRAG_GRADER_MAX_TOKENS','128')]:
         h.update(f'{key}={os.getenv(key, default)}'.encode())
     for key,default in [('CRAG_CHUNK_SIZE','500'),('CRAG_CHUNK_OVERLAP','50'),
-        ('CRAG_SIMPLE_K','4'),('CRAG_MODERATE_K','5'),('CRAG_COMPLEX_K','6'),
-        ('CRAG_CANDIDATE_K','24'),('CRAG_NEIGHBOR_WINDOW','0'),('CRAG_ALLOW_WEB','1'),
-        ('CRAG_MAX_CONTEXT_CHARS','2800'),('CRAG_GRADER_ATTEMPTS','2'),
-        ('CRAG_WEB_K','4'),('CRAG_PROTECT_TOP_EVIDENCE','1'),('CRAG_MAX_PARENT_PASSAGES','5'),('CRAG_GENERATION_MAX_TOKENS','768'),('CRAG_VERIFY_MAX_TOKENS','320'),('CRAG_WEB_PROVIDER','auto'),('CRAG_PROTECT_TOP_N','2'),('CRAG_GRADED_MAX_KEEP','5'),('CRAG_BASELINE_K','4'),('CRAG_GRADER_ESCALATION','project_only'),('CRAG_WEB_RERANK','1'),('CRAG_WEB_MIN_SCORE','-4.0')]:
+        ('CRAG_SIMPLE_K','6'),('CRAG_MODERATE_K','7'),('CRAG_COMPLEX_K','8'),
+        ('CRAG_CANDIDATE_K','32'),('CRAG_NEIGHBOR_WINDOW','1'),('CRAG_ALLOW_WEB','1'),
+        ('CRAG_MAX_CONTEXT_CHARS','3500'),('CRAG_GRADER_ATTEMPTS','2'),
+        ('CRAG_WEB_K','4'),('CRAG_PROTECT_TOP_EVIDENCE','1'),('CRAG_MAX_PARENT_PASSAGES','5'),('CRAG_GENERATION_MAX_TOKENS','768'),('CRAG_VERIFY_MAX_TOKENS','320'),('CRAG_WEB_PROVIDER','auto'),('CRAG_PROTECT_TOP_N','2'),('CRAG_GRADED_MAX_KEEP','6'),('CRAG_BASELINE_K','4'),('CRAG_GRADER_ESCALATION','project_only'),('CRAG_WEB_RERANK','1'),('CRAG_WEB_MIN_SCORE','-4.0'),('CRAG_CONTEXTUAL_INDEX','1'),('CRAG_RERANK_WEIGHT','0.75'),('CRAG_SHORT_PARENT','1'),('CRAG_SHORT_PARENT_MAX_CHARS','1800')]:
         h.update(f'{key}={os.getenv(key,default)}'.encode())
     return h.hexdigest()
 
@@ -147,7 +147,7 @@ def new_run(cases=None):
     atomic_json(run / 'test_queries.json', cases)
     atomic_json(run / 'run_metadata.json', {'version': VERSION, 'fingerprint': fingerprint(),
         'created_utc': datetime.now(timezone.utc).isoformat(), 'target_count': len(cases), 'query_ids': [c['id'] for c in cases], 'mode': 'full' if len(cases) == len(load_cases()) else 'quick', 'judge_model': os.getenv('BENCHMARK_JUDGE_MODEL', 'openai/gpt-oss-20b'),
-        'initial_local_k': 'adaptive: '+','.join(os.getenv(x,v) for x,v in [('CRAG_SIMPLE_K','4'),('CRAG_MODERATE_K','5'),('CRAG_COMPLEX_K','6')]), 'retry_local_k': 'same', 'chunk_size': int(os.getenv('CRAG_CHUNK_SIZE','500')), 'chunk_overlap':int(os.getenv('CRAG_CHUNK_OVERLAP','50')), 'neighbor_window':int(os.getenv('CRAG_NEIGHBOR_WINDOW','0')), 'corpus_profile': CORPUS_PROFILE, 'local_grader': os.getenv('CRAG_LOCAL_GRADER_MODEL','Qwen/Qwen2.5-3B-Instruct'), 'reranker': 'cross-encoder/ms-marco-MiniLM-L6-v2', 'candidate_pool': int(os.getenv('CRAG_CANDIDATE_K','24')), 'max_rewrites': 1, 'refinement_model': 'local Qwen within grader call', 'web_backend': 'DDGS auto / lightweight screening', 'hybrid_baseline': HYBRID_BASELINE,
+        'initial_local_k': 'adaptive: '+','.join(os.getenv(x,v) for x,v in [('CRAG_SIMPLE_K','6'),('CRAG_MODERATE_K','7'),('CRAG_COMPLEX_K','8')]), 'retry_local_k': 'same', 'chunk_size': int(os.getenv('CRAG_CHUNK_SIZE','500')), 'chunk_overlap':int(os.getenv('CRAG_CHUNK_OVERLAP','50')), 'neighbor_window':int(os.getenv('CRAG_NEIGHBOR_WINDOW','1')), 'corpus_profile': CORPUS_PROFILE, 'local_grader': os.getenv('CRAG_LOCAL_GRADER_MODEL','Qwen/Qwen2.5-3B-Instruct'), 'reranker': 'cross-encoder/ms-marco-MiniLM-L6-v2', 'candidate_pool': int(os.getenv('CRAG_CANDIDATE_K','32')), 'max_rewrites': 1, 'refinement_model': 'local Qwen within grader call', 'contextual_index': os.getenv('CRAG_CONTEXTUAL_INDEX','1'), 'short_parent': os.getenv('CRAG_SHORT_PARENT','1'), 'rerank_weight':os.getenv('CRAG_RERANK_WEIGHT','0.75'), 'web_backend': 'DDGS or Tavily / screened', 'hybrid_baseline': HYBRID_BASELINE,
         'grader_escalation':os.getenv('CRAG_GRADER_ESCALATION','project_only'), 'web_rerank':os.getenv('CRAG_WEB_RERANK','1'), 'web_min_score':os.getenv('CRAG_WEB_MIN_SCORE','-4.0'), 'generation_model': 'openai/gpt-oss-20b', 'runtime': runtime_info()})
     save_results([], run)
     atomic_json(run / 'benchmark_errors.json', {})
@@ -432,7 +432,7 @@ def run_benchmark(resume=False, delay=2.0, progress=None, limit=None):
     else:
         run = new_run(cases)
         rows = []
-    print(f'V6.3 benchmark: {len(cases)} queries; results: {run}', flush=True)
+    print(f'V6.4 benchmark: {len(cases)} queries; results: {run}', flush=True)
     if ingest_documents() is None:
         raise RuntimeError('No valid documents to index.')
     get_retriever()
@@ -471,6 +471,17 @@ def run_benchmark(resume=False, delay=2.0, progress=None, limit=None):
             if delay and len(rows) < len(cases): time.sleep(delay)
     finally:
         export_results(rows, len(cases), run)
+        # Research-only mirror. Git ignores this folder, while evaluation_result
+        # remains the canonical resumable checkpoint location.
+        if os.getenv('CRAG_RESEARCH_MIRROR','1') == '1':
+            import shutil
+            mirror = ROOT / 'research work' / 'research results' / run.name
+            mirror.mkdir(parents=True, exist_ok=True)
+            for name in ('benchmark_summary.md','benchmark_results.csv',
+                         'benchmark_chart.png','run_metadata.json'):
+                origin = run / name
+                if origin.is_file():
+                    shutil.copy2(origin, mirror / name)
     print(f'Completed {len(rows)}/{len(cases)}; {len(errors)} unscored. Results: {run}', flush=True)
     if errors:
         print('Run python evaluate.py --resume' + (f' --limit {limit}' if limit is not None else '') + ' to retry unfinished queries.', flush=True)

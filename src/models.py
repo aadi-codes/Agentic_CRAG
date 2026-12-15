@@ -69,12 +69,23 @@ def get_embeddings():
 
 class CheckedSLM:
     """Return only nonempty final content; never turn missing output into an answer."""
-    def __init__(self, client):
+    def __init__(self, client, json_mode=False):
         self.client = client
+        self.json_mode = json_mode
 
     def invoke(self, prompt):
         for attempt in range(1, 3):
-            message = self.client.invoke(prompt)
+            try:
+                message = self.client.invoke(prompt)
+            except Exception as exc:
+                # Some Groq deployments reject valid-looking JSON-mode outputs
+                # with json_validate_failed. Retry as plain text, still requiring
+                # the caller to parse and validate the complete JSON object.
+                if (self.json_mode and getattr(exc,'status_code',None)==400
+                    and 'json_validate_failed' in str(exc)):
+                    log('[Groq] JSON mode failed; using validated text JSON fallback')
+                    return get_local_slm(json_mode=False).invoke(prompt + '\nOnly JSON; no markdown.')
+                raise
             record = usage_from_message(message)
             for k,v in record.items():
                 _cloud_usage[k] += v
@@ -103,7 +114,7 @@ def get_local_slm(json_mode=False):
                    reasoning_effort="low")
     if json_mode:
         llm = llm.bind(response_format={"type": "json_object"})
-    cached = CheckedSLM(llm)
+    cached = CheckedSLM(llm, json_mode=json_mode)
     if json_mode:
         _json_slm_instance = cached
     else:

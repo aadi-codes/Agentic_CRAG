@@ -20,3 +20,7 @@ DOC-*WA*.env
 models_cache/
 .ipynb_checkpoints/
 .DS_Store
+
+# All experimental notes, papers and mirrored results stay local
+research work/
+research/

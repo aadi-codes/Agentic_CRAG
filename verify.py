@@ -28,4 +28,17 @@ def main():
     print(f'Local model inference and JSON parsing completed in {time.perf_counter()-started:.1f}s including setup. This is not an accuracy test.')
 
 if __name__ == '__main__':
-    main()
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--web',action='store_true',help='Check web search independently, without downloading Qwen')
+    args=parser.parse_args()
+    if args.web:
+        from src.web_tools import search_public_evidence
+        docs, detail=search_public_evidence('What does the Python len function return for a list?', limit=4)
+        print('Web provider:',detail.get('provider'),'State:',detail.get('state'),
+              'Usable snippets:',len(docs),'Errors:',detail.get('errors'))
+        if not docs:
+            raise SystemExit('Web search returned no usable evidence. Configure TAVILY_API_KEY or fix DDGS before testing public questions.')
+        for d in docs: print('  ',d.metadata.get('source','unknown'))
+    else:
+        main()

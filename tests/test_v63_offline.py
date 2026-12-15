@@ -51,8 +51,8 @@ class SelectionRegression(unittest.TestCase):
         with patch.dict(os.environ,{},clear=False):
             for name in ('CRAG_SIMPLE_K','CRAG_MODERATE_K','CRAG_COMPLEX_K'):
                 os.environ.pop(name,None)
-            self.assertEqual(classify_query('What is RAG?').local_k,4)
-            self.assertEqual(classify_query('Compare RAG versus CRAG on accuracy and latency.').local_k,6)
+            self.assertEqual(classify_query('What is RAG?').local_k,6)
+            self.assertEqual(classify_query('Compare RAG versus CRAG on accuracy and latency.').local_k,8)
     def test_no_extra_cloud_node(self):
         s=(ROOT/'src'/'graph.py').read_text()
         self.assertEqual(s.count('workflow.add_node('),6)

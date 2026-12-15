@@ -58,7 +58,7 @@ def classify_query(query: str) -> QueryPlan:
     else:
         complexity='simple'
     cfg={'simple':'CRAG_SIMPLE_K','moderate':'CRAG_MODERATE_K','complex':'CRAG_COMPLEX_K'}
-    default={'simple':4,'moderate':5,'complex':6}
+    default={'simple':6,'moderate':7,'complex':8}
     k=max(1,min(16,int(os.getenv(cfg[complexity],str(default[complexity])))))
     return QueryPlan(complexity,k,complexity!='simple',source_intent(query))
 
