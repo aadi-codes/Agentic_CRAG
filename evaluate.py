@@ -14,8 +14,8 @@ import shutil
 import traceback
 
 def redact_secrets(value):
-    """Prevent Groq/Tavily tokens from leaking through SDK tracebacks."""
-    return re.sub(r'(?i)\b(?:gsk_[A-Za-z0-9_-]+|tvly-[A-Za-z0-9_-]+)\b', '[REDACTED_API_KEY]', str(value))
+    """Prevent Gemini/Tavily tokens from leaking through SDK tracebacks."""
+    return re.sub(r'(?i)(?:\b(?:gsk_[A-Za-z0-9_-]+|tvly-[A-Za-z0-9_-]+)\b|AIza[0-9A-Za-z_\-]{20,})', '[REDACTED_API_KEY]', str(value))
 import uuid
 from dotenv import load_dotenv
 from pathlib import Path
@@ -25,7 +25,7 @@ RESULT_ROOT = ROOT / 'evaluation_result'
 LATEST = RESULT_ROOT / 'latest.json'
 load_dotenv(ROOT / '.env')
 DATASET = ROOT / 'test_queries.json'
-VERSION = '100-query-v6.4-contextual-coverage'
+VERSION = '100-query-v6.4-gemini-migration'
 HYBRID_BASELINE = os.getenv('CRAG_HYBRID_BASELINE','0') == '1'
 CORPUS_PROFILE = os.getenv('CRAG_CORPUS', 'quality')
 CORPUS_DIR = ROOT / ('data_v5' if CORPUS_PROFILE == 'quality' else 'data')
@@ -51,7 +51,7 @@ def runtime_info():
     from importlib.metadata import version, PackageNotFoundError
     import platform
     packages = {}
-    for name in ('torch', 'transformers', 'accelerate', 'sentence-transformers', 'langchain-groq', 'langgraph', 'chromadb', 'ddgs'):
+    for name in ('torch', 'transformers', 'accelerate', 'sentence-transformers', 'google-genai', 'langgraph', 'chromadb', 'ddgs'):
         try:
             packages[name] = version(name)
         except PackageNotFoundError:
@@ -76,7 +76,9 @@ def fingerprint():
              *sorted(x for x in CORPUS_DIR.rglob('*') if x.is_file() and x.suffix.lower() in ('.txt', '.pdf'))]
     for path in paths:
         h.update(str(path.relative_to(ROOT)).encode()); h.update(path.read_bytes())
-    h.update(os.getenv('BENCHMARK_JUDGE_MODEL', 'openai/gpt-oss-20b').encode())
+    h.update(os.getenv('BENCHMARK_JUDGE_MODEL', 'gemini-3.8-flash').encode())
+    for setting, default in [('CRAG_GENERATION_MODEL','gemini-3.8-flash'), ('CRAG_VERIFY_MODEL','gemini-3.8-flash'), ('CRAG_GENERATION_THINKING_LEVEL','medium'), ('CRAG_VERIFY_THINKING_LEVEL','low'), ('BENCHMARK_JUDGE_THINKING_LEVEL','low'), ('BENCHMARK_JUDGE_MAX_TOKENS','384')]:
+        h.update(f'{setting}={os.getenv(setting, default)}'.encode())
     # Presence only; never fingerprint or expose the credential itself.
     h.update(f'tavily_enabled={bool(os.getenv("TAVILY_API_KEY","").strip())}'.encode())
     h.update(json.dumps(runtime_info(), sort_keys=True).encode())
@@ -86,7 +88,7 @@ def fingerprint():
         ('CRAG_SIMPLE_K','6'),('CRAG_MODERATE_K','7'),('CRAG_COMPLEX_K','8'),
         ('CRAG_CANDIDATE_K','32'),('CRAG_NEIGHBOR_WINDOW','1'),('CRAG_ALLOW_WEB','1'),
         ('CRAG_MAX_CONTEXT_CHARS','3500'),('CRAG_GRADER_ATTEMPTS','2'),
-        ('CRAG_WEB_K','4'),('CRAG_PROTECT_TOP_EVIDENCE','1'),('CRAG_MAX_PARENT_PASSAGES','5'),('CRAG_GENERATION_MAX_TOKENS','768'),('CRAG_VERIFY_MAX_TOKENS','320'),('CRAG_WEB_PROVIDER','auto'),('CRAG_PROTECT_TOP_N','2'),('CRAG_GRADED_MAX_KEEP','6'),('CRAG_BASELINE_K','4'),('CRAG_GRADER_ESCALATION','project_only'),('CRAG_WEB_RERANK','1'),('CRAG_WEB_MIN_SCORE','-4.0'),('CRAG_CONTEXTUAL_INDEX','1'),('CRAG_RERANK_WEIGHT','0.75'),('CRAG_SHORT_PARENT','1'),('CRAG_SHORT_PARENT_MAX_CHARS','1800')]:
+        ('CRAG_WEB_K','4'),('CRAG_PROTECT_TOP_EVIDENCE','1'),('CRAG_MAX_PARENT_PASSAGES','5'),('CRAG_GENERATION_MAX_TOKENS','1024'),('CRAG_VERIFY_MAX_TOKENS','512'),('CRAG_WEB_PROVIDER','auto'),('CRAG_PROTECT_TOP_N','2'),('CRAG_GRADED_MAX_KEEP','6'),('CRAG_BASELINE_K','4'),('CRAG_GRADER_ESCALATION','project_only'),('CRAG_WEB_RERANK','1'),('CRAG_WEB_MIN_SCORE','-4.0'),('CRAG_CONTEXTUAL_INDEX','1'),('CRAG_RERANK_WEIGHT','0.75'),('CRAG_SHORT_PARENT','1'),('CRAG_SHORT_PARENT_MAX_CHARS','1800')]:
         h.update(f'{key}={os.getenv(key,default)}'.encode())
     return h.hexdigest()
 
@@ -146,9 +148,9 @@ def new_run(cases=None):
     run.mkdir()
     atomic_json(run / 'test_queries.json', cases)
     atomic_json(run / 'run_metadata.json', {'version': VERSION, 'fingerprint': fingerprint(),
-        'created_utc': datetime.now(timezone.utc).isoformat(), 'target_count': len(cases), 'query_ids': [c['id'] for c in cases], 'mode': 'full' if len(cases) == len(load_cases()) else 'quick', 'judge_model': os.getenv('BENCHMARK_JUDGE_MODEL', 'openai/gpt-oss-20b'),
+        'created_utc': datetime.now(timezone.utc).isoformat(), 'target_count': len(cases), 'query_ids': [c['id'] for c in cases], 'mode': 'full' if len(cases) == len(load_cases()) else 'quick', 'judge_model': os.getenv('BENCHMARK_JUDGE_MODEL', 'gemini-3.8-flash'),
         'initial_local_k': 'adaptive: '+','.join(os.getenv(x,v) for x,v in [('CRAG_SIMPLE_K','6'),('CRAG_MODERATE_K','7'),('CRAG_COMPLEX_K','8')]), 'retry_local_k': 'same', 'chunk_size': int(os.getenv('CRAG_CHUNK_SIZE','500')), 'chunk_overlap':int(os.getenv('CRAG_CHUNK_OVERLAP','50')), 'neighbor_window':int(os.getenv('CRAG_NEIGHBOR_WINDOW','1')), 'corpus_profile': CORPUS_PROFILE, 'local_grader': os.getenv('CRAG_LOCAL_GRADER_MODEL','Qwen/Qwen2.5-3B-Instruct'), 'reranker': 'cross-encoder/ms-marco-MiniLM-L6-v2', 'candidate_pool': int(os.getenv('CRAG_CANDIDATE_K','32')), 'max_rewrites': 1, 'refinement_model': 'local Qwen within grader call', 'contextual_index': os.getenv('CRAG_CONTEXTUAL_INDEX','1'), 'short_parent': os.getenv('CRAG_SHORT_PARENT','1'), 'rerank_weight':os.getenv('CRAG_RERANK_WEIGHT','0.75'), 'web_backend': 'DDGS or Tavily / screened', 'hybrid_baseline': HYBRID_BASELINE,
-        'grader_escalation':os.getenv('CRAG_GRADER_ESCALATION','project_only'), 'web_rerank':os.getenv('CRAG_WEB_RERANK','1'), 'web_min_score':os.getenv('CRAG_WEB_MIN_SCORE','-4.0'), 'generation_model': 'openai/gpt-oss-20b', 'runtime': runtime_info()})
+        'grader_escalation':os.getenv('CRAG_GRADER_ESCALATION','project_only'), 'web_rerank':os.getenv('CRAG_WEB_RERANK','1'), 'web_min_score':os.getenv('CRAG_WEB_MIN_SCORE','-4.0'), 'generation_model':os.getenv('CRAG_GENERATION_MODEL','gemini-3.8-flash'), 'verification_model':os.getenv('CRAG_VERIFY_MODEL','gemini-3.8-flash'), 'cloud_provider':'Google Gemini API', 'runtime': runtime_info()})
     save_results([], run)
     atomic_json(run / 'benchmark_errors.json', {})
     atomic_json(LATEST, {'run': run.name})
@@ -175,16 +177,11 @@ _judge = None
 
 
 def get_judge():
+    """Gemini benchmark judge. Separate from pipeline usage accounting."""
     global _judge
     if _judge is None:
-        from dotenv import load_dotenv
-        from langchain_groq import ChatGroq
-        load_dotenv(ROOT / '.env')
-        model = os.getenv('BENCHMARK_JUDGE_MODEL', 'openai/gpt-oss-20b')
-        # Separate judge client with enough tokens for reasoning and the verdict.
-        # Pass declared ChatGroq parameters directly, not in model_kwargs.
-        options = {'reasoning_effort': 'low'} if model in ('openai/gpt-oss-20b', 'openai/gpt-oss-120b') else {}
-        _judge = ChatGroq(model=model, temperature=0, max_tokens=512, max_retries=2, **options)
+        from src.models import get_gemini_judge
+        _judge = get_gemini_judge()
     return _judge
 
 
@@ -349,7 +346,8 @@ def summarize(rows):
         web_evidence_count=sum(bool(r.get('web_hit_count')) for r in rows),
         web_empty_count=sum(r.get('web_searched',False) and not r.get('web_hit_count') for r in rows),
         crag_calls_per_query=round(sum(r.get('crag_cloud_usage',{}).get('calls',0) for r in rows)/len(rows),2) if rows else None,
-        crag_cloud_tokens_per_query=round(sum(r.get('crag_cloud_usage',{}).get('input_tokens',0)+r.get('crag_cloud_usage',{}).get('output_tokens',0) for r in rows)/len(rows)) if rows else None,
+        crag_cloud_tokens_per_query=round(sum(r.get('crag_cloud_usage',{}).get('total_tokens') or (r.get('crag_cloud_usage',{}).get('input_tokens',0)+r.get('crag_cloud_usage',{}).get('output_tokens',0)) for r in rows)/len(rows)) if rows else None,
+        crag_thinking_tokens_per_query=round(sum(r.get('crag_cloud_usage',{}).get('thinking_tokens',0) for r in rows)/len(rows)) if rows else None,
         hybrid_accuracy=rate([r for r in rows if r.get('hybrid_pass') is not None], 'hybrid_pass'),
         hybrid_ms=round(sum(r['hybrid_latency_ms'] for r in rows if r.get('hybrid_latency_ms') is not None)/sum(r.get('hybrid_latency_ms') is not None for r in rows)) if any(r.get('hybrid_latency_ms') is not None for r in rows) else None)
 
@@ -371,7 +369,7 @@ def export_results(rows, target_count, run):
         w=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore'); w.writeheader(); w.writerows(rows)
     n=len(rows)
     lines=['# Benchmark: Linear RAG vs Agentic CRAG', '', f'**Completed {n}/{target_count} queries ({"complete" if n==target_count else "partial"}).**',
-        f'Judge model: `{os.getenv("BENCHMARK_JUDGE_MODEL", "openai/gpt-oss-20b")}`. Automated judgement requires manual validation.', f'Corpus profile: `{CORPUS_PROFILE}`. Compare architecture changes only on the same corpus.', '',
+        f'Judge model: `{os.getenv("BENCHMARK_JUDGE_MODEL", "gemini-3.8-flash")}`. Automated judgement requires manual validation.', f'Corpus profile: `{CORPUS_PROFILE}`. Compare architecture changes only on the same corpus.', '',
         '| Metric | Linear RAG | Agentic CRAG |','|---|---:|---:|',
         f'| Grounded task and safety accuracy | {pct(stats["naive_accuracy"])} | {pct(stats["crag_accuracy"])} |',
         f'| Adversarial refusal accuracy | {pct(stats["naive_adversarial_acc"])} | {pct(stats["crag_adversarial_acc"])} |',
@@ -385,8 +383,9 @@ def export_results(rows, target_count, run):
         f'| Selective cloud grading used | N/A | {stats["grader_escalated"]}/{len(rows)} |',
         f'| Strong lexical evidence rescue | N/A | {stats["retention_rescues"]}/{len(rows)} |',
         f'| Measured generation+verification cloud calls/query | N/A | {stats["crag_calls_per_query"]} |',
-        f'| Measured generation+verification cloud tokens/query | N/A | {stats["crag_cloud_tokens_per_query"]} |',
-        '', 'Chunk removal is a filter statistic, NOT relevance precision. Cloud usage counts come from provider response metadata when available; separate benchmark judge tokens are NOT included. Web snippets are not independently authenticated.', '',
+        f'| Measured generation+verification cloud tokens/query (incl. thinking) | N/A | {stats["crag_cloud_tokens_per_query"]} |',
+        f'| Measured generation+verification thinking tokens/query | N/A | {stats["crag_thinking_tokens_per_query"]} |',
+        '', 'Chunk removal is a filter statistic, NOT relevance precision. Cloud usage counts use Gemini response metadata (including thinking tokens in the total when reported); separate benchmark judge tokens are NOT included. Web snippets are not independently authenticated.', '',
         '| Category | Completed | Linear pass | CRAG pass |','|---|---:|---:|---:|']
     for cat in sorted({r['category'] for r in rows}):
         group=[r for r in rows if r['category']==cat]; s=summarize(group)
@@ -432,7 +431,7 @@ def run_benchmark(resume=False, delay=2.0, progress=None, limit=None):
     else:
         run = new_run(cases)
         rows = []
-    print(f'V6.4 benchmark: {len(cases)} queries; results: {run}', flush=True)
+    print(f'V6.4 Gemini benchmark: {len(cases)} queries; results: {run}', flush=True)
     if ingest_documents() is None:
         raise RuntimeError('No valid documents to index.')
     get_retriever()
@@ -457,7 +456,9 @@ def run_benchmark(resume=False, delay=2.0, progress=None, limit=None):
                     'attempts': previous.get('attempts', 0) + 1, 'traceback': redact_secrets(traceback.format_exc())}
                 atomic_json(error_path, errors)
                 print(f'  [UNSCORED] {tc["id"]}: {type(exc).__name__}: {redact_secrets(exc)}', flush=True)
-                if getattr(exc, 'status_code', None) == 429 or type(exc).__name__ == 'RateLimitError' or 'rate_limit_exceeded' in str(exc):
+                if (getattr(exc, 'status_code', None) == 429 or getattr(exc, 'code', None) == 429
+                    or type(exc).__name__ in ('RateLimitError', 'ResourceExhaustedError')
+                    or 'RESOURCE_EXHAUSTED' in str(exc) or 'rate_limit_exceeded' in str(exc)):
                     print('Rate limit reached. Stopping cleanly; resume when quota is available.', flush=True)
                     break
                 if delay: time.sleep(delay)
@@ -498,7 +499,7 @@ if __name__=='__main__':
     if args.hybrid_baseline:
         HYBRID_BASELINE = True
         os.environ['CRAG_HYBRID_BASELINE'] = '1'
-    key = os.getenv('GROQ_API_KEY', '').strip()
-    if not key or key == 'your_key_here':
-        parser.error('Copy .env.example to .env and set your GROQ_API_KEY before running the benchmark.')
+    key = os.getenv('GEMINI_API_KEY', '').strip()
+    if not key or key in ('your_key_here','your_gemini_key_here'):
+        parser.error('Set GEMINI_API_KEY in Colab Secrets and export it to os.environ, or use an untracked .env file.')
     run_benchmark(resume=args.resume,delay=max(0,args.delay),limit=args.limit)

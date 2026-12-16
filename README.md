@@ -1,10 +1,10 @@
-# Agentic CRAG V6.4 — Contextual Evidence / Accuracy First
+# Agentic CRAG V6.4 — Gemini Cloud Reasoning Edition
 
 Research project: **Agentic Framework for Corrective RAG: Integrating Small Language Models for Dynamic Evaluation and Context Filtering**.
 
-The extracted **project folder name remains `agentic_crag`**. Six LangGraph nodes, hybrid ChromaDB/BM25 retrieval, local Qwen2.5-3B grading, Groq generation and verification, and a 100-query research benchmark are preserved.
+The extracted **project folder name remains `agentic_crag`**. Six LangGraph nodes, hybrid ChromaDB/BM25 retrieval, local Qwen2.5-3B grading, Gemini generation and verification, and a 100-query research benchmark are preserved.
 
-> **Current status:** offline unit tests only. This version has **not** been tested with live Qwen/Groq or scored for accuracy. The research target is **>94%**, not a measured result. Existing V6.3 20-query accuracy was 70% in the supplied benchmark; do not misreport that as V6.4 performance.
+> **Current status:** offline unit tests only. This Gemini migration has passed offline tests but has **not** been live-tested against the Gemini API or scored for accuracy. Earlier V6.4+Groq achieved 95% in one 20-query run; that does **not** establish Gemini accuracy. The research target is >94% on independent evaluation.
 
 ## What's different from V6.3
 
@@ -14,7 +14,7 @@ The extracted **project folder name remains `agentic_crag`**. Six LangGraph node
 - Retrieves up to 6/7/8 chunks for simple/moderate/complex queries; protects selected concept-bearing passages.
 - Recovers verbatim complete short local `.txt` documents (<=1,800 characters) when a matching chunk is selected. Larger files use bounded adjacent passages.
 - Prompts emphasize exact answer terminology and complete requested facts; same bounded verification method.
-- A specific Groq JSON 400 validation failure can fall back to plain-text JSON, then still validates its structure.
+- Official Google Gen AI SDK handles text and JSON responses, including Gemini token accounting. Truncated outputs are retried with low thinking, and 429 quotas propagate to the checkpoint runner.
 - `research work/new findings/` and `research work/research results/` are **excluded from Git**.
 
 ## Project layout
@@ -47,10 +47,10 @@ agentic_crag/
 !nvidia-smi
 ```
 
-**2. Clone your repository.** First upload the *code files* from this ZIP to your GitHub `agentic_crag` repository on a new `v6.4-evidence` branch. Do not stage `.env`, weights, databases, results, or `research work/`. Replace `YOUR_USERNAME`:
+**2. Clone your repository.** First upload the *code files* from this ZIP to your GitHub `agentic_crag` repository on a new `v6.4-gemini` branch. Do not stage `.env`, weights, databases, results, or `research work/`. Replace `YOUR_USERNAME`:
 
 ```python
-!git clone -b v6.4-evidence https://github.com/YOUR_USERNAME/agentic_crag.git /content/agentic_crag
+!git clone -b v6.4-gemini https://github.com/YOUR_USERNAME/agentic_crag.git /content/agentic_crag
 %cd /content/agentic_crag
 ```
 
@@ -64,22 +64,31 @@ If you prefer your established Colab directory `/content/Agentic_CRAG`, clone in
 %pip install -r /content/agentic_crag/requirements.txt -q
 ```
 
-**4. Configure Colab Secrets.** Set `GROQ_API_KEY`, enable notebook access. Optionally set `TAVILY_API_KEY` for a more consistent web-search provider. Run:
+**4. Configure Colab Secrets.** Set `GEMINI_API_KEY`, enable notebook access. Keep your working `TAVILY_API_KEY` for public web evidence. Run:
 
 ```python
 import os, torch
 from google.colab import userdata
-os.environ['GROQ_API_KEY'] = userdata.get('GROQ_API_KEY').strip()
+os.environ['GEMINI_API_KEY'] = userdata.get('GEMINI_API_KEY').strip()
+os.environ['CRAG_GENERATION_MODEL'] = 'gemini-3.8-flash'
+os.environ['CRAG_VERIFY_MODEL'] = 'gemini-3.8-flash'
+os.environ['BENCHMARK_JUDGE_MODEL'] = 'gemini-3.8-flash'
 os.environ['CRAG_LOCAL_DEVICE'] = 'cuda'
 os.environ['CRAG_CORPUS'] = 'quality'
-# Uncomment only when you have a Tavily secret:
-# os.environ['TAVILY_API_KEY'] = userdata.get('TAVILY_API_KEY').strip()
+os.environ['TAVILY_API_KEY'] = userdata.get('TAVILY_API_KEY').strip()
+os.environ['CRAG_WEB_PROVIDER'] = 'tavily'
 print('CUDA:', torch.cuda.is_available())
 ```
 
 Never print API keys, save them in `.env`, or include them in Git commits.
 
-**5. Check public web fallback BEFORE benchmarking** (does not load Qwen or use Groq):
+**5. Check Gemini API and web search BEFORE benchmarking** (neither test downloads Qwen):
+
+```python
+!python /content/agentic_crag/verify.py --gemini
+```
+
+Then verify Tavily:
 
 ```python
 !python /content/agentic_crag/verify.py --web
@@ -131,7 +140,7 @@ Colab `/content` is temporary. For durable research output, copy `evaluation_res
 2. Extract the `agentic_crag` folder, then `python -m venv .venv`.
 3. Activate: Windows `.venv\Scripts\activate` or Linux `source .venv/bin/activate`.
 4. Install: `python -m pip install -r requirements.txt`.
-5. Copy `.env.example` to `.env`, add your Groq key **only in this local file**.
+5. Copy `.env.example` to `.env`, add your Gemini API key **only in this local file**.
 6. Run `python verify.py --web`, `python verify.py`, then `python evaluate.py --limit 20`.
 
 `.venv` keeps Python dependencies inside the project, but Python interpreter and GPU drivers still belong to the host system. `.model_cache` and generated ChromaDB are Git-ignored and device-local.
@@ -165,3 +174,16 @@ Set variables in the Python notebook **before calling `!python`**, e.g. `os.envi
 The benchmark should not be altered to reward this new method. Do not insert the query reference answers into the knowledge base or prompts. The familiar 20 queries have already influenced troubleshooting and are **a development regression set**. Report answer correctness, groundedness, answer completeness, source passage recall, and infrastructure errors separately. Use a held-out multi-hop/public QA set and independent review before claiming >94% or new research novelty.
 
 See `research work/new findings/Video_methods_and_decisions.md` and `Research_questions_and_experiments.md` for the transcript-based method review, citations and proposed ablations.
+
+## Gemini migration: cloud tasks and research comparability
+
+- **Generation:** `CRAG_GENERATION_MODEL=gemini-3.8-flash` (default thinking `medium`). Both Linear RAG and Agentic CRAG use this same generator.
+- **Verification and optional grading escalation:** `CRAG_VERIFY_MODEL=gemini-3.8-flash` (default thinking `low`), requested as JSON when needed.
+- **Automated benchmark judging:** `BENCHMARK_JUDGE_MODEL=gemini-3.8-flash` (default thinking `low`), counted separately from pipeline usage.
+- **Local components unchanged:** Qwen2.5-3B, MiniLM embeddings, BM25, cross-encoder, ChromaDB, six-node LangGraph.
+- **Public evidence:** Tavily, with DDGS as optional fallback.
+- **No Groq key or Groq Python package is required.** Use the official `google-genai` package, **not** the discontinued `google-generativeai` SDK.
+- Thinking tokens are tracked separately in `comparison_cache.json` as `thinking_tokens` and included in `total_tokens` when Gemini returns those fields. The Markdown summary reports total cloud tokens (including thinking tokens when reported), plus the thinking-token component separately.
+- **Existing Groq-run accuracy cannot be used as a matched cloud-model comparison.** Generation, verifier, and benchmark-judge models changed. Run a fresh 20-query test, and independently inspect judge disagreements.
+- Each model ID is configurable. Run `verify.py --gemini` to test access to model IDs allowed by your Google AI Studio account before starting a benchmark.
+- Gemini API rate and price tiers depend on the account and model. The benchmark stops and preserves checkpoints after a 429. Wait for quota recovery, then resume the same run with unchanged code/configuration.

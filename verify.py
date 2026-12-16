@@ -1,4 +1,4 @@
-"""Real local-model smoke test. No Groq calls, no benchmark answers, no cloud API key required."""
+"""Real local-model smoke test. No Gemini calls, no benchmark answers, no cloud API key required."""
 from src.local_grader import get_local_grader
 from src.models import CACHE_DIR
 from evaluate import runtime_info, load_cases
@@ -31,8 +31,20 @@ if __name__ == '__main__':
     import argparse
     parser=argparse.ArgumentParser()
     parser.add_argument('--web',action='store_true',help='Check web search independently, without downloading Qwen')
+    parser.add_argument('--gemini',action='store_true',help='Make small Gemini text/JSON requests without downloading Qwen')
     args=parser.parse_args()
-    if args.web:
+    if args.gemini:
+        import json
+        from src.models import get_local_slm, usage_snapshot
+        answer = get_local_slm().invoke('Reply with only the word READY.')
+        print('Gemini cloud answer:', answer)
+        raw = get_local_slm(json_mode=True).invoke('Return JSON object with exactly one property: {"ready":true}')
+        payload = json.loads(raw)
+        if payload.get('ready') is not True:
+            raise RuntimeError('Gemini JSON verification failed')
+        print('Gemini structured JSON:', 'ok')
+        print('Cloud usage:', usage_snapshot())
+    elif args.web:
         from src.web_tools import search_public_evidence
         docs, detail=search_public_evidence('What does the Python len function return for a list?', limit=4)
         print('Web provider:',detail.get('provider'),'State:',detail.get('state'),

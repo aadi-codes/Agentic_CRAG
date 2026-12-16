@@ -1,4 +1,5 @@
-# Python 3.11 or 3.12, 64-bit. Install a CUDA-enabled torch first if using NVIDIA.
+# Tested architecture: local Qwen + Google Gemini API + Tavily/DDGS
+# Python 3.11–3.13; GPU PyTorch installation can be adapted to Colab.
 torch>=2.4,<3
 transformers>=4.45,<5
 accelerate>=1.0,<2
@@ -9,7 +10,6 @@ langchain-community>=0.3,<1
 langchain-text-splitters>=0.3,<2
 langchain-chroma>=0.2,<2
 langchain-huggingface>=0.1,<2
-langchain-groq>=0.3.8,<2
 chromadb>=0.5,<2
 streamlit>=1.40,<2
 pandas>=2,<4
@@ -17,5 +17,6 @@ matplotlib>=3.8,<4
 python-dotenv>=1,<2
 pypdf>=5,<8
 ddgs>=9,<10
-
 requests>=2.31,<3
+# Official Google Gen AI Python SDK (NOT legacy google-generativeai)
+google-genai>=1.0,<3
